@@ -5,9 +5,11 @@ import { requireAuth } from "../../middleware/auth-middleware";
 import { requirePermission } from "../../middleware/permission-middleware";
 import { validateBody, validateQuery } from "../../middleware/validate-middleware";
 import {
+  accountAvailabilityQuerySchema,
   adminResetPasswordSchema,
   listUsersQuerySchema,
   listUserTerritoriesQuerySchema,
+  previewTerritoriesSchema,
   updateOwnProfileSchema,
   updateUserSchema,
 } from "../../validators/user-validator";
@@ -22,6 +24,20 @@ router.get(
   requirePermission("users.view"),
   validateQuery(listUserTerritoriesQuerySchema),
   userController.listTerritories
+);
+router.get(
+  "/availability",
+  requireAuth,
+  requirePermission("users.view"),
+  validateQuery(accountAvailabilityQuerySchema),
+  userController.accountAvailability
+);
+router.post(
+  "/territories/preview",
+  requireAuth,
+  requirePermission("users.view"),
+  validateBody(previewTerritoriesSchema),
+  userController.previewTerritories
 );
 // Registered before /:id so Express doesn't treat "me" as an id param.
 // Self-service, not a tiered authorization action - stays ungated by design.

@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { deleteAuditRowsFor } from "./test-cleanup";
 import { createLeaveRequest, decideLeaveRequest, listDecidedByUser as listDecidedLeaveByUser, listPendingApprovals as listPendingLeaveApprovals } from "../services/leave-service";
 import { createExpenseClaim, decideExpenseClaim, listDecidedByUser as listDecidedExpenseByUser } from "../services/expense-service";
 import { getApprovalHistory, getApprovalInbox } from "../services/approvals-inbox-service";
@@ -85,6 +86,9 @@ async function main(): Promise<void> {
 
     console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
+    // The approval_decided History rows (entity = the leave request / claim)
+    // aren't FK-linked, so they'd outlive the records without this.
+    await deleteAuditRowsFor([...createdLeaveRequestIds, ...createdClaimIds]);
     if (createdLeaveRequestIds.length > 0) {
       await pool.query("DELETE FROM leave_requests WHERE id = ANY($1::uuid[])", [createdLeaveRequestIds]);
     }

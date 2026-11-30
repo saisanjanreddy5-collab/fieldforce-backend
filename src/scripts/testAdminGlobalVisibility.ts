@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { pool } from "../config/db";
+import { deleteLeadsCompletely } from "./test-cleanup";
 import { createLead, isLeadVisibleToUser, listLeadsForUser } from "../services/lead-service";
 import { convertLeadToOpportunity, isOpportunityVisibleToUser, listOpportunitiesForUser } from "../services/opportunity-service";
 
@@ -42,47 +43,47 @@ async function main(): Promise<void> {
   console.log("Users ready:", { adminAId, adminBId, managerUnderAId });
 
   console.log("\n--- Leads: Admin B must see a lead owned deep in Admin A's branch ---");
-  const lead = await createLead({ fullName: "Admin Global Visibility Test Lead" }, managerUnderAId);
-  assertEqual("Admin A (same branch) can see the lead", await isLeadVisibleToUser(lead.id, adminAId), true);
-  assertEqual("Admin B (unrelated branch) can ALSO see the lead", await isLeadVisibleToUser(lead.id, adminBId), true);
+  const createdLeadIds: string[] = [];
+  try {
+    const lead = await createLead({ fullName: "Admin Global Visibility Test Lead" }, managerUnderAId);
+    createdLeadIds.push(lead.id);
+    assertEqual("Admin A (same branch) can see the lead", await isLeadVisibleToUser(lead.id, adminAId), true);
+    assertEqual("Admin B (unrelated branch) can ALSO see the lead", await isLeadVisibleToUser(lead.id, adminBId), true);
 
-  const adminBList = await listLeadsForUser(adminBId, { page: 1, limit: 500 });
-  assertEqual("Admin B's own Leads list includes it too", adminBList.leads.some((l) => l.id === lead.id), true);
+    const adminBList = await listLeadsForUser(adminBId, { page: 1, limit: 500 });
+    assertEqual("Admin B's own Leads list includes it too", adminBList.leads.some((l) => l.id === lead.id), true);
 
-  console.log("\n--- Opportunities: same check, one tier up ---");
-  // Opportunity creation now requires the lead to actually be with Field
-  // Sales (owner's role = agent, not just stage = Qualified - see
-  // opportunity-service.ts's own stage/owner-role gate) - this test is about
-  // visibility, not the Call Center pipeline, so bump both directly rather
-  // than walking the real New->FLC->SLC->Qualified->Send to Field chain. The
-  // new owner must stay under Admin A's branch (a subordinate of
-  // managerUnderAId) so the conversion call below (by managerUnderAId) still
-  // passes its own owner-scope check.
-  const fieldAgentUnderAId = await findOrCreateUser(
-    "field-agent-under-a-globaltest@test.local",
-    "Field Agent Under A",
-    "agent",
-    managerUnderAId
-  );
-  await pool.query("UPDATE leads SET status = 'Qualified', owner_id = $1 WHERE id = $2", [fieldAgentUnderAId, lead.id]);
-  const opp = await convertLeadToOpportunity(lead.id, {}, managerUnderAId);
-  assertEqual("Admin A (same branch) can see the opportunity", await isOpportunityVisibleToUser(opp.id, adminAId), true);
-  assertEqual("Admin B (unrelated branch) can ALSO see the opportunity", await isOpportunityVisibleToUser(opp.id, adminBId), true);
+    console.log("\n--- Opportunities: same check, one tier up ---");
+    // Opportunity creation now requires the lead to actually be with Field
+    // Sales (owner's role = agent, not just stage = Qualified - see
+    // opportunity-service.ts's own stage/owner-role gate) - this test is about
+    // visibility, not the Call Center pipeline, so bump both directly rather
+    // than walking the real New->FLC->SLC->Qualified->Send to Field chain. The
+    // new owner must stay under Admin A's branch (a subordinate of
+    // managerUnderAId) so the conversion call below (by managerUnderAId) still
+    // passes its own owner-scope check.
+    const fieldAgentUnderAId = await findOrCreateUser(
+      "field-agent-under-a-globaltest@test.local",
+      "Field Agent Under A",
+      "agent",
+      managerUnderAId
+    );
+    await pool.query("UPDATE leads SET status = 'Qualified', owner_id = $1 WHERE id = $2", [fieldAgentUnderAId, lead.id]);
+    const opp = await convertLeadToOpportunity(lead.id, {}, managerUnderAId);
+    assertEqual("Admin A (same branch) can see the opportunity", await isOpportunityVisibleToUser(opp.id, adminAId), true);
+    assertEqual("Admin B (unrelated branch) can ALSO see the opportunity", await isOpportunityVisibleToUser(opp.id, adminBId), true);
 
-  const adminBOpps = await listOpportunitiesForUser(adminBId, { page: 1, limit: 500 });
-  assertEqual("Admin B's own Opportunities list includes it too", adminBOpps.opportunities.some((o) => o.id === opp.id), true);
+    const adminBOpps = await listOpportunitiesForUser(adminBId, { page: 1, limit: 500 });
+    assertEqual("Admin B's own Opportunities list includes it too", adminBOpps.opportunities.some((o) => o.id === opp.id), true);
 
-  console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
-
-  // Clean up the ephemeral lead/opportunity this run created; the 4 fixture
-  // users are kept as permanent, reusable accounts for future runs.
-  await pool.query("DELETE FROM audit_log WHERE entity_type IN ('lead', 'opportunity') AND entity_id IN ($1, $2)", [lead.id, opp.id]);
-  await pool.query("DELETE FROM activities WHERE lead_id = $1 OR opportunity_id = $2", [lead.id, opp.id]);
-  // convertLeadToOpportunity auto-creates a customer row from the lead - has
-  // to go before the lead itself, or the FK's RESTRICT blocks the delete.
-  await pool.query("DELETE FROM customers WHERE lead_id = $1", [lead.id]);
-  await pool.query("DELETE FROM opportunities WHERE id = $1", [opp.id]);
-  await pool.query("DELETE FROM leads WHERE id = $1", [lead.id]);
+    console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
+  } finally {
+    // Runs even if an assertion throws part-way: the lead plus everything
+    // hanging off it (activities, comments, consents, ...) and every History
+    // row about any of them (opportunity, customer, ...). The 4 fixture users
+    // are kept as permanent, reusable accounts for future runs.
+    await deleteLeadsCompletely(createdLeadIds);
+  }
 
   if (failures > 0) {
     process.exitCode = 1;

@@ -1,6 +1,5 @@
 import { pool } from "../config/db";
 import { ApiError } from "../utils/api-error";
-import { recordAuditEvent } from "./audit-log-service";
 import {
   createLead,
   getLeadById,
@@ -11,6 +10,8 @@ import {
   type CreateLeadInput,
 } from "./lead-service";
 import { createActivityForLead } from "./activity-service";
+import { assertLeadHasCity } from "./lead-location-service";
+import { assignmentReason, rankFieldPeople, type FieldCandidate, type FieldRecommendations } from "./field-assignment-service";
 
 const QUALIFIED_STAGE = "Qualified";
 const NEW_STAGE = "New";
@@ -49,14 +50,17 @@ export interface SwapCandidate {
   id: string;
   name: string;
   email: string;
-  // COCO / FOFO / Both - null for tiers without one (e.g. Call Center swaps)
-  operationType?: string | null;
 }
 
 interface LeadAssignmentFacts {
   status: string;
   pincode: string | null;
-  category: string | null;
+  // The lead's city - required before it can be Qualified or sent to Field
+  // Sales, since that's what finds the right field person.
+  districtId: string | null;
+  areaId: string | null;
+  stateId: string | null;
+  ownerId: string | null;
   // Current owner's security tier - the only reliable way to tell "already
   // handed to Field Sales" apart from "still with Call Center", since
   // sendToField deliberately never changes status (a handed-off lead keeps
@@ -67,7 +71,8 @@ interface LeadAssignmentFacts {
 
 async function getLeadAssignmentFacts(leadId: string): Promise<LeadAssignmentFacts> {
   const result = await pool.query<LeadAssignmentFacts>(
-    `SELECT l.status, l.pincode, l.category, u.role AS "ownerRole"
+    `SELECT l.status, l.pincode, l.district_id AS "districtId", l.area_id AS "areaId", l.state_id AS "stateId",
+            l.owner_id AS "ownerId", u.role AS "ownerRole"
      FROM leads l
      LEFT JOIN users u ON u.id = l.owner_id
      WHERE l.id = $1`,
@@ -79,61 +84,13 @@ async function getLeadAssignmentFacts(leadId: string): Promise<LeadAssignmentFac
   return result.rows[0];
 }
 
-// Only COCO/FOFO carry a real Operation Type - used to list the closest
-// match first, never to hide anyone.
-function operationTypeFor(category: string | null): "COCO" | "FOFO" | null {
-  return category === "COCO" || category === "FOFO" ? category : null;
-}
-
-// Everyone who can receive this lead: EVERY active Field Sales employee who
-// covers its pincode (client rule - all of them, so the sender can pick).
-// Field Sales only: their access tier AND their level must both be Field
-// Sales, so a Call Center (or any other) account never appears here, even
-// with pincodes on file. People whose Operation Type matches the lead's
-// category (COCO/FOFO, or 'Both') are listed first, then by name.
-async function getFieldCandidates(pincode: string | null, category: string | null): Promise<SwapCandidate[]> {
-  const pin = pincode?.trim();
-  if (!pin) return [];
-
-  const result = await pool.query<SwapCandidate>(
-    `SELECT u.id, u.name, u.email, u.operation_type AS "operationType"
-     FROM users u
-     LEFT JOIN levels lv ON lv.id = u.level_id
-     WHERE u.role = 'agent' AND u.is_active = true
-       AND (lv.id IS NULL OR lv.security_tier = 'agent')
-       AND EXISTS (SELECT 1 FROM employee_pincodes ep WHERE ep.user_id = u.id AND TRIM(ep.pincode) = $1)
-     ORDER BY CASE WHEN $2::varchar IS NOT NULL AND (u.operation_type = $2 OR u.operation_type = 'Both') THEN 0 ELSE 1 END,
-              u.name ASC`,
-    [pin, operationTypeFor(category)]
+// Field Sales candidates for a lead, ranked (see field-assignment-service.ts).
+// excludeOwner: for Reassign, the person who already has it isn't offered.
+async function rankForLead(facts: LeadAssignmentFacts, excludeOwner: boolean) {
+  return rankFieldPeople(
+    { pincode: facts.pincode, areaId: facts.areaId, districtId: facts.districtId, stateId: facts.stateId },
+    { excludeUserId: excludeOwner ? facts.ownerId : null }
   );
-  return result.rows;
-}
-
-// Least-loaded round-robin among EVERY active field employee, regardless of
-// pincode - used only when zero employees actually cover this lead's
-// pincode/category. Mirrors resolveCallCenterAssignee's own round-robin
-// exactly (see lead-service.ts), just scoped to role='agent' instead.
-//
-// Why fall back instead of refusing (the original design): real routing
-// tools converge on the same answer for an unmatched record - Salesforce/
-// HubSpot lead-routing guidance is explicit that "a blank owner is the
-// worst outcome" and every lead must land on a *named* owner, typically a
-// governed exceptions queue, rather than sitting invisible waiting to be
-// lost. sendToField's caller (see below) always pairs this with its own
-// distinct audit-trail entry, so the fallback is loud and reversible - not
-// a silent guess - the moment real pincode coverage is configured for that
-// area, an admin/manager can Reassign it properly via the existing swap tool.
-async function resolveFieldFallbackAssignee(): Promise<{ id: string; name: string } | null> {
-  const result = await pool.query<{ id: string; name: string }>(
-    `SELECT u.id, u.name
-     FROM users u
-     WHERE u.role = 'agent' AND u.is_active = true
-     ORDER BY (
-       SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.is_deleted = false
-     ) ASC, random()
-     LIMIT 1`
-  );
-  return result.rows[0] ?? null;
 }
 
 // Client-confirmed, explicit: every active Call Center Executive is a valid
@@ -242,6 +199,7 @@ export async function qualifyLead(leadId: string, requestingUserId: string, ipAd
   if (facts.status !== SLC_STAGE) {
     throw new ApiError(422, `Only a lead in the "${SLC_STAGE}" stage can be marked Qualified`);
   }
+  assertLeadHasCity(facts, "marking it Qualified");
 
   // Whoever actually marks this Qualified becomes its owner at that exact
   // moment (the whole Call Center floor still sees it until it's sent to
@@ -329,11 +287,11 @@ export async function escalateToSlc(leadId: string, requestingUserId: string, ip
 }
 
 // Who this lead could be handed to right now - at a New/FLC/SLC stage, any
-// active Call Center Executive (no team concept on that side any more);
-// at/after Qualified, only field employees who actually cover its pincode.
-// Reused by both the Send to Field Sales flow (to disambiguate multiple
-// matches) and the general Reassign/Swap action.
-export async function getSwapCandidates(leadId: string, requestingUserId: string): Promise<SwapCandidate[]> {
+// active Call Center Executive (no team concept on that side any more); at
+// or after Qualified, every active field person, ranked closest-first (see
+// field-assignment-service.ts) - the person who already has it excluded.
+// Used by the Reassign action.
+export async function getSwapCandidates(leadId: string, requestingUserId: string): Promise<SwapCandidate[] | FieldCandidate[]> {
   const inScope = await isLeadInOwnerScope(leadId, requestingUserId);
   if (!inScope) {
     throw new ApiError(403, "You do not have access to this lead");
@@ -343,17 +301,25 @@ export async function getSwapCandidates(leadId: string, requestingUserId: string
   if (isCallCenterTierStage(facts.status)) {
     return getTierCandidates();
   }
-  return getFieldCandidates(facts.pincode, facts.category);
+  return (await rankForLead(facts, true)).candidates;
 }
 
-// Requires Qualified first - this is the one deliberate manual checkpoint
-// before a lead leaves Call Center, not an automatic side effect of marking
-// it Qualified. More than one match requires the caller to pick (ownerId),
-// since multiple field people covering the same pincode is intentional, not
-// something to resolve by picking the first one arbitrarily. Zero coverage
-// no longer blocks the handoff outright - see resolveFieldFallbackAssignee's
-// own comment for why - it falls back to a flagged, audited assignment
-// instead of leaving the customer stuck in Call Center indefinitely.
+// The ranked Field Sales list for a lead plus its location, for the Send to
+// Field Sales / Reassign dialogs. mode "reassign" leaves out the current owner.
+export async function getFieldRecommendations(leadId: string, requestingUserId: string, mode: "send" | "reassign"): Promise<FieldRecommendations> {
+  const inScope = await isLeadInOwnerScope(leadId, requestingUserId);
+  if (!inScope) {
+    throw new ApiError(403, "You do not have access to this lead");
+  }
+  const facts = await getLeadAssignmentFacts(leadId);
+  return rankForLead(facts, mode === "reassign");
+}
+
+// Requires Qualified (with a city) first - the one deliberate checkpoint
+// before a lead leaves Call Center. The sender picks from the ranked list
+// (ownerId); without one, the recommended person - the closest available
+// one with the fewest open leads - gets it. Never a random person: the
+// History entry says exactly why that person got it.
 export async function sendToField(
   leadId: string,
   requestingUserId: string,
@@ -369,69 +335,37 @@ export async function sendToField(
   if (facts.status !== QUALIFIED_STAGE) {
     throw new ApiError(422, `Only a "${QUALIFIED_STAGE}" lead can be sent to Field Sales`);
   }
+  assertLeadHasCity(facts, "sending it to Field Sales");
   // sendToField never changes status (see LeadAssignmentFacts' own comment),
   // so a lead already with Field Sales still reads as "Qualified" - owner
-  // role is the one real signal available here. Phrased as "already with a
-  // field employee" rather than "already sent" since that's true regardless
-  // of *how* it got there (this flow, or a lead a field rep created
-  // themselves that reached Qualified on its own) - either way, sending it
-  // to field again makes no sense, and without this guard a second click
-  // here could silently re-route it out from under whoever's working it.
-  // Reassign (admin/manager, same-pincode swap) is the correct tool for
-  // "move it to someone else" after this point - deliberately untouched.
+  // role is the one real signal available here. Reassign is the tool for
+  // moving it on from there.
   if (facts.ownerRole === "agent") {
     throw new ApiError(422, "This lead is already with a field employee. Use Reassign to move it to someone else.");
   }
 
-  const candidates = await getFieldCandidates(facts.pincode, facts.category);
-
+  const { candidates } = await rankForLead(facts, false);
   if (candidates.length === 0) {
-    const fallback = await resolveFieldFallbackAssignee();
-    if (!fallback) {
-      // The one case that still has to come back as a real error: there is
-      // no active field employee anywhere to fall back to, not even an
-      // imperfect one.
-      throw new ApiError(422, "No active field employee exists yet to receive this lead.");
-    }
-
-    const updated = await updateLead(leadId, { ownerId: fallback.id }, requestingUserId, ipAddress);
-    await shareLeadBackToSender(leadId, requestingUserId);
-    await recordAuditEvent({
-      entityType: "lead",
-      entityId: leadId,
-      entityLabel: updated.fullName,
-      action: "field_fallback_assignment",
-      summary: `Sent to Field Sales as a fallback - no one covers pincode ${facts.pincode ?? "(none on file)"} - ${updated.fullName}`,
-      oldValue: facts.pincode ? `No coverage for pincode ${facts.pincode}` : "No pincode on file",
-      newValue: fallback.name,
-      actorId: requestingUserId,
-      ipAddress,
-    });
-    return updated;
+    throw new ApiError(422, "There's no active field person to send this lead to yet - add one in Sales force management.");
+  }
+  const chosen = chosenOwnerId ? candidates.find((c) => c.id === chosenOwnerId) : candidates.find((c) => c.recommended);
+  if (!chosen) {
+    throw new ApiError(422, "That person can't take field leads right now - pick someone from the list.");
   }
 
-  let ownerId = chosenOwnerId;
-  if (!ownerId) {
-    if (candidates.length > 1) {
-      throw new ApiError(422, `${candidates.length} field employees cover pincode ${facts.pincode} - choose one.`, { candidates, pincode: facts.pincode });
-    }
-    ownerId = candidates[0].id;
-  } else if (!candidates.some((c) => c.id === ownerId)) {
-    throw new ApiError(422, "That employee does not cover this lead's pincode");
-  }
-
-  const updated = await updateLead(leadId, { ownerId }, requestingUserId, ipAddress);
+  const updated = await updateLead(leadId, { ownerId: chosen.id }, requestingUserId, ipAddress, {
+    ownerChangeSummary: `sent this lead to Field Sales - ${assignmentReason(chosen)}`,
+  });
   await shareLeadBackToSender(leadId, requestingUserId);
   return updated;
 }
 
 // The general-purpose swap, usable any time (not just the initial Field
 // hand-off) - e.g. Person A is unavailable, hand their leads to Person B.
-// Server-side validated against the same eligible set swap-candidates
-// returns, regardless of what the UI already filtered to, since this is the
-// one check that must not be trusted to the frontend. Goes through the
-// existing updateLead so the before/after owner change is audited exactly
-// like any other reassignment in this app - no separate history mechanism.
+// Server-side validated against the same eligible set the Reassign dialog
+// shows, regardless of what the UI already filtered to, since this is the
+// one check that must not be trusted to the frontend. A field lead's
+// History entry says why the new person fits (their match and load).
 export async function reassignLead(
   leadId: string,
   newOwnerId: string,
@@ -444,20 +378,22 @@ export async function reassignLead(
   }
 
   const facts = await getLeadAssignmentFacts(leadId);
-  const isCallCenterTier = isCallCenterTierStage(facts.status);
-  const candidates = isCallCenterTier ? await getTierCandidates() : await getFieldCandidates(facts.pincode, facts.category);
-
-  if (!candidates.some((c) => c.id === newOwnerId)) {
-    throw new ApiError(
-      422,
-      isCallCenterTier
-        ? "That person is not an active Call Center Executive"
-        : "That employee does not cover this lead's pincode - pick someone from the eligible list",
-      { candidates }
-    );
+  if (isCallCenterTierStage(facts.status)) {
+    const candidates = await getTierCandidates();
+    if (!candidates.some((c) => c.id === newOwnerId)) {
+      throw new ApiError(422, "That person is not an active Call Center Executive", { candidates });
+    }
+    return updateLead(leadId, { ownerId: newOwnerId }, requestingUserId, ipAddress);
   }
 
-  return updateLead(leadId, { ownerId: newOwnerId }, requestingUserId, ipAddress);
+  const { candidates } = await rankForLead(facts, true);
+  const chosen = candidates.find((c) => c.id === newOwnerId);
+  if (!chosen) {
+    throw new ApiError(422, "That person can't take field leads right now - pick someone from the list.", { candidates });
+  }
+  return updateLead(leadId, { ownerId: chosen.id }, requestingUserId, ipAddress, {
+    ownerChangeSummary: `reassigned the salesperson - ${assignmentReason(chosen)}`,
+  });
 }
 
 // The one gap left once a Call Center agent could only ever work leads that

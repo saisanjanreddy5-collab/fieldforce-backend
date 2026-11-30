@@ -105,9 +105,13 @@ export const createLeadSchema = z.object({
     .refine((v) => v === "" || /^\d{6}$/.test(v), "Enter a valid 6-digit pincode")
     .optional(),
   zoneId: uuid.optional(),
-  stateId: uuid.optional(),
-  districtId: uuid.optional(),
-  areaId: uuid.optional(),
+  // The lead's location (city = district). "" clears one. Checked and
+  // completed server-side (lead-location-service.ts): with a pincode, the
+  // area / city / state are taken from the India Post data and an unknown
+  // pincode is refused.
+  stateId: uuid.or(z.literal("")).optional(),
+  districtId: uuid.or(z.literal("")).optional(),
+  areaId: uuid.or(z.literal("")).optional(),
   addressLine1: z.string().optional(),
   addressLine2: z.string().optional(),
   territory: z.string().optional(),

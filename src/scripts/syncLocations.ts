@@ -56,6 +56,29 @@ async function main(): Promise<void> {
         SET latitude = coalesce(EXCLUDED.latitude, areas.latitude),
             longitude = coalesce(EXCLUDED.longitude, areas.longitude)`);
 
+    // Leads saved with a pincode but no city (from before locations were
+    // checked) get their city and state from it - and their area when the
+    // pincode has just one post office. Only empty cities are filled, and
+    // only from pincodes that sit in a single city, so nothing is guessed.
+    const leadsFilled = await client.query(`
+      UPDATE leads l
+      SET district_id = m.district_id,
+          state_id = m.state_id,
+          area_id = COALESCE(l.area_id, m.area_id),
+          updated_at = now()
+      FROM (
+        SELECT a.pincode,
+               (array_agg(a.district_id))[1] AS district_id,
+               (array_agg(d.state_id))[1] AS state_id,
+               CASE WHEN count(*) = 1 THEN (array_agg(a.id))[1] END AS area_id
+        FROM areas a
+        JOIN districts d ON d.id = a.district_id
+        WHERE a.pincode IS NOT NULL
+        GROUP BY a.pincode
+        HAVING count(DISTINCT a.district_id) = 1
+      ) m
+      WHERE trim(l.pincode) = m.pincode AND l.district_id IS NULL`);
+
     await client.query("COMMIT");
 
     const unmatched = await client.query(`
@@ -75,6 +98,7 @@ async function main(): Promise<void> {
     console.log(`Rows in pincode_directory: ${total}`);
     console.log(`New cities: ${cities.rowCount}, areas inserted/updated: ${areas.rowCount}`);
     console.log(`Now in DB -> states ${totals.states}, cities ${totals.cities}, areas ${totals.areas}, pincodes ${totals.pincodes}`);
+    console.log(`Leads given their city/state from their pincode: ${leadsFilled.rowCount}`);
     if (badPincode > 0) console.log(`Skipped ${badPincode} rows with a missing/invalid pincode`);
     if (unmatched.rows.length > 0) {
       console.log("Skipped rows whose state is not in the states table:");

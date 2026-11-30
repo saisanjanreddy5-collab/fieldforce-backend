@@ -322,88 +322,11 @@ export async function createTables(): Promise<void> {
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS level_id UUID REFERENCES levels(id) ON DELETE SET NULL`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS office_id UUID REFERENCES offices(id) ON DELETE SET NULL`,
 
-    // Foundation for Phase 1B (Targets): the moment an opportunity actually
-    // transitions into 'won', not a user-editable expected/target close
-    // date. Nullable and additive - existing opportunities already sitting
-    // in 'won' have no way to know when that happened, so they stay NULL
-    // rather than being backfilled with a guess.
+    // The moment an opportunity actually transitions into 'won', not a
+    // user-editable expected close date. Nullable and additive - existing
+    // opportunities already sitting in 'won' have no way to know when that
+    // happened, so they stay NULL rather than being backfilled with a guess.
     `ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS won_at TIMESTAMPTZ`,
-
-    // Phase 1B: a person's target for one specific period. period_start/end
-    // are plain calendar DATEs (not derived on the fly) so the achievement
-    // query has a fixed, explicit range to compare won_at against - see
-    // target-service.ts for the IST-based boundary math. The unique
-    // constraint blocks a second target for the exact same person+period.
-    `CREATE TABLE IF NOT EXISTS targets (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      period_type VARCHAR(20) NOT NULL CHECK (period_type IN ('monthly','quarterly','annual')),
-      period_start DATE NOT NULL,
-      period_end DATE NOT NULL,
-      target_amount DECIMAL(14,2) NOT NULL,
-      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      UNIQUE (user_id, period_type, period_start)
-    )`,
-
-    // Phase 1C: configuration only - no formula, no calculation reads these
-    // tables anywhere yet. Deliberately separate from targets (no FK
-    // between them) per the approved architecture: a target is what someone
-    // is expected to achieve, an incentive plan is a future payout program,
-    // and nothing here computes one from the other.
-    `CREATE TABLE IF NOT EXISTS incentive_plans (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      name VARCHAR(150) NOT NULL UNIQUE,
-      description TEXT,
-      is_active BOOLEAN NOT NULL DEFAULT true,
-      effective_start_date DATE NOT NULL,
-      effective_end_date DATE,
-      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      CHECK (effective_end_date IS NULL OR effective_end_date >= effective_start_date)
-    )`,
-
-    // rule_type is a free-text label the admin types (e.g. "Percentage of
-    // value") - never parsed or enforced. config is an empty-by-default
-    // JSONB bucket for whatever a future formula needs (percentage, slab
-    // boundaries, thresholds, etc.) - same "don't know the shape yet, don't
-    // invent it" idea already used for activities.details elsewhere in this
-    // schema. Nothing reads config today.
-    `CREATE TABLE IF NOT EXISTS commission_rules (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      incentive_plan_id UUID NOT NULL REFERENCES incentive_plans(id) ON DELETE CASCADE,
-      name VARCHAR(150) NOT NULL,
-      description TEXT,
-      rule_type VARCHAR(100),
-      config JSONB NOT NULL DEFAULT '{}'::jsonb,
-      is_active BOOLEAN NOT NULL DEFAULT true,
-      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      UNIQUE (incentive_plan_id, name)
-    )`,
-
-    // Foundation only, per the approved scope - a simple explicit
-    // assignment (no overlap/uniqueness rules invented, since whether a
-    // person can hold the same plan twice with a gap isn't a defined
-    // business rule). No UI reads this table yet in this phase.
-    `CREATE TABLE IF NOT EXISTS user_incentive_plans (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      incentive_plan_id UUID NOT NULL REFERENCES incentive_plans(id) ON DELETE CASCADE,
-      effective_start_date DATE NOT NULL,
-      effective_end_date DATE,
-      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      CHECK (effective_end_date IS NULL OR effective_end_date >= effective_start_date)
-    )`,
 
     // --- Phase 2: Offices (standalone master data only - no Attendance,
     // Expenses, Leave, or any other module reads office_id yet). All
@@ -436,7 +359,14 @@ export async function createTables(): Promise<void> {
 
     // Seeded to reproduce the pre-Phase-3 authorization audit's documented
     // matrix exactly - not an "improved" or "sensible default" set.
-    `INSERT INTO role_permissions (role, permission) VALUES
+    // These two seeds originally also granted the targets / incentive plans /
+    // commission rules permissions; that feature was removed (2026-11-30), so
+    // those rows were cut out here. Each is pinned with once() to the hash key
+    // of its original text, so a database that already ran the original never
+    // runs this edited copy - only a brand-new database does.
+    once(
+      "data:fdddd7e3105eb0c51cd85de9a15b08d22154ca82",
+      `INSERT INTO role_permissions (role, permission) VALUES
       ('admin','users.view'), ('admin','users.create'), ('admin','users.update'),
       ('admin','leads.view'), ('admin','leads.create'), ('admin','leads.update'), ('admin','leads.delete'), ('admin','leads.share'),
       ('admin','opportunities.view'), ('admin','opportunities.create'), ('admin','opportunities.update'), ('admin','opportunities.delete'),
@@ -445,16 +375,15 @@ export async function createTables(): Promise<void> {
       ('admin','dashboard.view'),
       ('admin','offices.view'), ('admin','offices.create'), ('admin','offices.update'),
       ('admin','levels.view'), ('admin','levels.create'),
-      ('admin','sales_teams.view'), ('admin','sales_teams.create'),
-      ('admin','targets.view'), ('admin','targets.create'), ('admin','targets.update'), ('admin','targets.delete'),
-      ('admin','incentive_plans.view'), ('admin','incentive_plans.create'), ('admin','incentive_plans.update'), ('admin','incentive_plans.delete'),
-      ('admin','commission_rules.view'), ('admin','commission_rules.create'), ('admin','commission_rules.update'), ('admin','commission_rules.delete')
-    ON CONFLICT (role, permission) DO NOTHING`,
+      ('admin','sales_teams.view'), ('admin','sales_teams.create')
+    ON CONFLICT (role, permission) DO NOTHING`
+    ),
 
-    // Manager: users.view, offices/levels/sales_teams write,
-    // targets/incentive_plans/commission_rules view, plus every
+    // Manager: users.view, offices/levels/sales_teams write, plus every
     // leads/opportunities/activities/attendance/dashboard action.
-    `INSERT INTO role_permissions (role, permission) VALUES
+    once(
+      "data:a0489ccefcbd7b889916429777ae23a57a793a13",
+      `INSERT INTO role_permissions (role, permission) VALUES
       ('manager','users.view'),
       ('manager','leads.view'), ('manager','leads.create'), ('manager','leads.update'), ('manager','leads.delete'), ('manager','leads.share'),
       ('manager','opportunities.view'), ('manager','opportunities.create'), ('manager','opportunities.update'), ('manager','opportunities.delete'),
@@ -463,13 +392,11 @@ export async function createTables(): Promise<void> {
       ('manager','dashboard.view'),
       ('manager','offices.view'), ('manager','offices.create'), ('manager','offices.update'),
       ('manager','levels.view'), ('manager','levels.create'),
-      ('manager','sales_teams.view'), ('manager','sales_teams.create'),
-      ('manager','targets.view'),
-      ('manager','incentive_plans.view'),
-      ('manager','commission_rules.view')
-    ON CONFLICT (role, permission) DO NOTHING`,
+      ('manager','sales_teams.view'), ('manager','sales_teams.create')
+    ON CONFLICT (role, permission) DO NOTHING`
+    ),
 
-    // Agent: nothing on users/targets/incentive_plans/commission_rules and no
+    // Agent: nothing on users and no
     // write actions on offices/levels/sales_teams - view-only on sales_teams.
     // offices.view/levels.view are deliberately left off this role: those two
     // are the only permissions that make nav-config.tsx's "Sales force
@@ -523,10 +450,6 @@ export async function createTables(): Promise<void> {
     `CREATE INDEX IF NOT EXISTS idx_users_level_id ON users(level_id)`,
     `CREATE INDEX IF NOT EXISTS idx_users_office_id ON users(office_id)`,
     `CREATE INDEX IF NOT EXISTS idx_users_status ON users(status)`,
-    `CREATE INDEX IF NOT EXISTS idx_targets_user_id ON targets(user_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_commission_rules_plan_id ON commission_rules(incentive_plan_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_user_incentive_plans_user_id ON user_incentive_plans(user_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_user_incentive_plans_plan_id ON user_incentive_plans(incentive_plan_id)`,
     `CREATE INDEX IF NOT EXISTS idx_offices_zone_id ON offices(zone_id)`,
     `CREATE INDEX IF NOT EXISTS idx_leads_owner_id ON leads(owner_id)`,
     `CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status)`,
@@ -618,9 +541,8 @@ export async function createTables(): Promise<void> {
     `ALTER TABLE offices ADD COLUMN IF NOT EXISTS longitude DECIMAL(9,6)`,
 
     // --- Sales Force Management rebuild, Phase 3 (Levels & axes) ---
-    // approval_ceiling is configuration only, same "foundation, not
-    // enforcement" idea as incentive_plans/commission_rules - nothing reads
-    // it to actually gate an approval yet (that's the later Approval bands
+    // approval_ceiling is configuration only ("foundation, not
+    // enforcement") - nothing reads it to actually gate an approval yet (that's the later Approval bands
     // phase). headcount_limit NULL means unlimited, matching the reference
     // mockup's "1 person - unlimited" wording; current headcount itself is
     // computed from users.level_id (like offices.employeeCount), not stored.
@@ -860,50 +782,6 @@ export async function createTables(): Promise<void> {
     `ALTER TABLE levels ADD COLUMN IF NOT EXISTS can_export BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE levels ADD COLUMN IF NOT EXISTS can_view_call_recordings BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE levels ADD COLUMN IF NOT EXISTS can_see_unmasked_pii BOOLEAN NOT NULL DEFAULT true`,
-
-    // --- Create user wizard: Targets & incentives tab parity pass ---
-    // Configuration only, same convention as everything else marked this
-    // way: FieldForce has no payout engine, so rate/cap/pays-from are
-    // stored and shown but nothing computes an actual incentive amount
-    // from them.
-    `ALTER TABLE user_incentive_plans ADD COLUMN IF NOT EXISTS rate VARCHAR(50)`,
-    `ALTER TABLE user_incentive_plans ADD COLUMN IF NOT EXISTS cap_per_cycle NUMERIC`,
-    `ALTER TABLE user_incentive_plans ADD COLUMN IF NOT EXISTS pays_from_attainment_percent NUMERIC`,
-
-    // A per-employee commission arrangement - distinct from commission_rules
-    // (Phase 3's shared catalog tied to an incentive_plan): this is what the
-    // Create/Edit user wizard's own "Commissions" section configures for
-    // one specific person. Configuration only, same as above - no payout
-    // engine reads this either.
-    `CREATE TABLE IF NOT EXISTS user_commissions (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      basis VARCHAR(30) NOT NULL CHECK (basis IN ('collected_revenue','invoiced_revenue','gross_margin','units_sold')),
-      rate VARCHAR(50),
-      applies_to VARCHAR(100),
-      payout_cycle VARCHAR(20) NOT NULL CHECK (payout_cycle IN ('monthly','quarterly','half_yearly','annual')),
-      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )`,
-    `CREATE INDEX IF NOT EXISTS idx_user_commissions_user_id ON user_commissions(user_id)`,
-
-    // New module, wired to requirePermission from day one per the
-    // post-Phase-3 rule - same gate shape as user_incentive_plans (its
-    // sibling in the same wizard tab): manager+ view their own subtree,
-    // only admin assigns.
-    `INSERT INTO role_permissions (role, permission) VALUES
-      ('admin','user_commissions.view'), ('admin','user_commissions.create'), ('admin','user_commissions.delete')
-    ON CONFLICT (role, permission) DO NOTHING`,
-    `INSERT INTO role_permissions (role, permission) VALUES
-      ('manager','user_commissions.view')
-    ON CONFLICT (role, permission) DO NOTHING`,
-
-    // Purely descriptive - "12 franchises" alongside a currency target,
-    // never read by the achievement calculation (which stays exactly the
-    // won-opportunity-value SUM it already was). Free text because a unit
-    // target's unit varies by role (franchises, units, visits...).
-    `ALTER TABLE targets ADD COLUMN IF NOT EXISTS unit_target VARCHAR(100)`,
 
     // --- FOFO onboarding handoff ---
     // A FOFO-category lead becomes a franchise store application, walked
@@ -2330,15 +2208,10 @@ Regards,', 'active', 4),
     // has the column.
     `ALTER TABLE activities ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE approval_bands ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
-    `ALTER TABLE commission_rules ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE delegations ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
-    `ALTER TABLE incentive_plans ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
-    `ALTER TABLE user_incentive_plans ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE payments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
-    `ALTER TABLE targets ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
-    `ALTER TABLE user_commissions ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE customer_addresses ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE customer_contacts ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false`,
 
@@ -2538,6 +2411,25 @@ Regards,', 'active', 4),
     `CREATE INDEX IF NOT EXISTS idx_user_territories_state_id ON user_territories(state_id)`,
     `CREATE INDEX IF NOT EXISTS idx_user_territories_district_id ON user_territories(district_id)`,
     `CREATE INDEX IF NOT EXISTS idx_user_territories_area_id ON user_territories(area_id)`,
+
+    // Sales targets, incentive plans and commissions were removed entirely on
+    // the product owner's request (2026-11-30) - every screen, API and
+    // permission. These drop the feature's tables and clear its permissions
+    // from every role and every per-person override.
+    once(
+      "drop_targets_incentives_commissions",
+      `DROP TABLE IF EXISTS user_commissions, commission_rules, user_incentive_plans, incentive_plans, targets CASCADE`
+    ),
+    once(
+      "delete_targets_incentives_commissions_role_permissions",
+      `DELETE FROM role_permissions
+       WHERE split_part(permission, '.', 1) IN ('targets', 'incentive_plans', 'user_incentive_plans', 'commission_rules', 'user_commissions')`
+    ),
+    once(
+      "delete_targets_incentives_commissions_permission_overrides",
+      `DELETE FROM user_permission_overrides
+       WHERE split_part(permission, '.', 1) IN ('targets', 'incentive_plans', 'user_incentive_plans', 'commission_rules', 'user_commissions')`
+    ),
   ];
 
   // One dedicated connection with the pool's per-query timeout lifted - an

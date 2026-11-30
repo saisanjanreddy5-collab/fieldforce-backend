@@ -16,13 +16,22 @@ export const listStates = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const listCities = asyncHandler(async (req: Request, res: Response) => {
-  const { stateId, search } = req.validatedQuery as unknown as { stateId: string; search?: string };
-  const cities = await geographyService.listCities(stateId, search);
+  const { stateId, stateIds, search } = req.validatedQuery as unknown as { stateId?: string; stateIds?: string[]; search?: string };
+  const ids = [...new Set([...(stateIds ?? []), ...(stateId ? [stateId] : [])])];
+  const cities = await geographyService.listCities(ids, search);
   sendSuccess(res, { cities });
 });
 
 export const listAreas = asyncHandler(async (req: Request, res: Response) => {
-  const filters = req.validatedQuery as unknown as { cityId?: string; pincode?: string; search?: string };
-  const areas = await geographyService.listAreas(filters);
-  sendSuccess(res, { areas });
+  const q = req.validatedQuery as unknown as {
+    cityId?: string;
+    cityIds?: string[];
+    pincode?: string;
+    search?: string;
+    page: number;
+    limit?: number;
+  };
+  const cityIds = q.cityId || q.cityIds ? [...new Set([...(q.cityIds ?? []), ...(q.cityId ? [q.cityId] : [])])] : undefined;
+  const result = await geographyService.listAreas({ cityIds, pincode: q.pincode, search: q.search, page: q.page, limit: q.limit });
+  sendSuccess(res, result);
 });

@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { deleteLeadsCompletely } from "./test-cleanup";
 import { createLead, listLeadsForUser, deleteLead, restoreLead } from "../services/lead-service";
 import { convertLeadToOpportunity, listOpportunitiesForUser, deleteOpportunity, restoreOpportunity } from "../services/opportunity-service";
 
@@ -73,12 +74,7 @@ async function main(): Promise<void> {
 
     console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
-    if (createdLeadIds.length > 0) {
-      await pool.query("DELETE FROM customers WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM opportunities WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM audit_log WHERE entity_type IN ('lead','opportunity') AND entity_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM leads WHERE id = ANY($1::uuid[])", [createdLeadIds]);
-    }
+    await deleteLeadsCompletely(createdLeadIds);
   }
 
   if (failures > 0) {

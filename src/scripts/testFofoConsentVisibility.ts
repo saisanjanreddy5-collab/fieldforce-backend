@@ -3,6 +3,7 @@ import { registerUser } from "../services/auth-service";
 import { createLead, getLeadConsent } from "../services/lead-service";
 import { getHandoff } from "../services/fofo-onboarding-service";
 import { ROLES } from "../utils/roles";
+import { deleteLeadsCompletely } from "./test-cleanup";
 
 // Originally reproduced a production bug: an admin opening a FOFO handoff
 // whose lead owner falls outside their own manager subtree got the lead fine
@@ -41,38 +42,43 @@ async function main(): Promise<void> {
   // adminId is what puts it outside admin's subtree.
   await pool.query("UPDATE users SET manager_id = NULL WHERE id = $1", [ownerId]);
 
-  const lead = await createLead({ fullName: "FOFO Consent Visibility Test Lead", category: "FOFO" }, ownerId);
-  console.log("Lead created:", lead.id, "owned by test owner (no manager, outside admin's subtree)");
-
-  console.log("\n--- Direct getLeadConsent, no explicit bypass option passed ---");
-  let consentSucceeded = false;
+  const createdLeadIds: string[] = [];
   try {
-    await getLeadConsent(lead.id, adminId);
-    consentSucceeded = true;
-  } catch (err) {
-    console.error("getLeadConsent threw:", err);
+    const lead = await createLead({ fullName: "FOFO Consent Visibility Test Lead", category: "FOFO" }, ownerId);
+    createdLeadIds.push(lead.id);
+    console.log("Lead created:", lead.id, "owned by test owner (no manager, outside admin's subtree)");
+
+    console.log("\n--- Direct getLeadConsent, no explicit bypass option passed ---");
+    let consentSucceeded = false;
+    try {
+      await getLeadConsent(lead.id, adminId);
+      consentSucceeded = true;
+    } catch (err) {
+      console.error("getLeadConsent threw:", err);
+    }
+    assertEqual("getLeadConsent now succeeds for admin outside subtree too (global admin fix)", consentSucceeded, true);
+
+    console.log("\n--- getHandoff (what the FOFO page actually calls) ---");
+    let handoffSucceeded = false;
+    let consentIncluded = false;
+    try {
+      const handoff = await getHandoff(lead.id, adminId, "admin");
+      handoffSucceeded = true;
+      consentIncluded = "consent" in handoff;
+    } catch (err) {
+      console.error("getHandoff threw:", err);
+    }
+    assertEqual("getHandoff succeeds for admin outside subtree (no more 403 on consent)", handoffSucceeded, true);
+    assertEqual("getHandoff response includes a consent field", consentIncluded, true);
+
+    console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
+  } finally {
+    // Clean up the lead (its consent, documents, ... and every History row
+    // about them, e.g. the consent_granted / created entries) each run -
+    // unlike the users above, re-running this would otherwise pile up a
+    // fresh lead every time.
+    await deleteLeadsCompletely(createdLeadIds);
   }
-  assertEqual("getLeadConsent now succeeds for admin outside subtree too (global admin fix)", consentSucceeded, true);
-
-  console.log("\n--- getHandoff (what the FOFO page actually calls) ---");
-  let handoffSucceeded = false;
-  let consentIncluded = false;
-  try {
-    const handoff = await getHandoff(lead.id, adminId, "admin");
-    handoffSucceeded = true;
-    consentIncluded = "consent" in handoff;
-  } catch (err) {
-    console.error("getHandoff threw:", err);
-  }
-  assertEqual("getHandoff succeeds for admin outside subtree (no more 403 on consent)", handoffSucceeded, true);
-  assertEqual("getHandoff response includes a consent field", consentIncluded, true);
-
-  console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
-
-  // Clean up the lead (and its derived approval steps/documents via FK
-  // cascade) each run - unlike the users above, re-running this would
-  // otherwise pile up a fresh lead every time.
-  await pool.query("DELETE FROM leads WHERE id = $1", [lead.id]);
 
   if (failures > 0) {
     process.exitCode = 1;

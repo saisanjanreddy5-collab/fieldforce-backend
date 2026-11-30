@@ -41,12 +41,6 @@ interface OpportunityAggRow {
   probability: string | null;
 }
 
-interface TargetRow {
-  user_id: string;
-  target_amount: string;
-  achieved_amount: string;
-}
-
 export interface TeamRollupPerson {
   id: string;
   name: string;
@@ -56,8 +50,6 @@ export interface TeamRollupPerson {
   openDeals: number;
   pipeline: number;
   wonMtd: number;
-  /** null when this person has no monthly target configured yet - never fabricated as 0%. */
-  quota: { targetAmount: number; achievedAmount: number; attainmentPercent: number } | null;
 }
 
 export interface TeamRollupGroup {
@@ -86,11 +78,8 @@ function monthBoundaries(): { start: string; end: string } {
   return { start: `${year}-${pad(month)}-01`, end: `${year}-${pad(month)}-${pad(lastDay)}` };
 }
 
-// Real quota-attainment-by-team view, built on the same `targets` table
-// (and the same achieved-amount logic) the per-person Targets section
-// already uses - not a second, parallel notion of "target" invented for
-// this screen. A person with no monthly target row gets `quota: null`
-// ("no target set"), never a fabricated 0%.
+// Per-manager team view: open deals, pipeline, weighted forecast and won
+// this month for each manager and their direct reports.
 export async function getTeamRollup(requestingUserId: string, requestingRole: Role): Promise<TeamRollupGroup[]> {
   // A "team" is anyone with active people reporting to them - not the
   // 'manager' security role, which the live org doesn't use at all (its
@@ -153,20 +142,6 @@ export async function getTeamRollup(requestingUserId: string, requestingRole: Ro
   );
   const wonMtdByOwner = new Map(wonMtdResult.rows.map((r) => [r.owner_id, Number(r.total)]));
 
-  const targetsResult = await pool.query<TargetRow>(
-    `SELECT t.user_id, t.target_amount,
-       COALESCE((
-         SELECT SUM(o.value) FROM opportunities o
-         JOIN leads l ON l.id = o.lead_id
-         WHERE l.owner_id = t.user_id AND o.stage = 'won' AND o.is_deleted = false AND l.is_deleted = false
-           AND (o.won_at AT TIME ZONE '${BUSINESS_TIMEZONE}')::date BETWEEN t.period_start AND t.period_end
-       ), 0) AS achieved_amount
-     FROM targets t
-     WHERE t.user_id = ANY($1) AND t.period_type = 'monthly' AND t.period_start = $2 AND t.is_deleted = false`,
-    [personIds, start]
-  );
-  const targetByUser = new Map(targetsResult.rows.map((r) => [r.user_id, r]));
-
   function personMetrics(personId: string) {
     const opps = oppsResult.rows.filter((o) => o.owner_id === personId);
     const pipeline = opps.reduce((sum, o) => sum + (o.value ? Number(o.value) : 0), 0);
@@ -174,15 +149,7 @@ export async function getTeamRollup(requestingUserId: string, requestingRole: Ro
       const probability = o.probability !== null ? Number(o.probability) : (STAGE_DEFAULT_PROBABILITY[o.stage] ?? 0);
       return sum + (o.value ? Number(o.value) : 0) * (probability / 100);
     }, 0);
-    const targetRow = targetByUser.get(personId);
-    const quota = targetRow
-      ? {
-          targetAmount: Number(targetRow.target_amount),
-          achievedAmount: Number(targetRow.achieved_amount),
-          attainmentPercent: Number(targetRow.target_amount) > 0 ? Math.round((Number(targetRow.achieved_amount) / Number(targetRow.target_amount)) * 1000) / 10 : 0,
-        }
-      : null;
-    return { openDeals: opps.length, pipeline, weighted, wonMtd: wonMtdByOwner.get(personId) ?? 0, quota };
+    return { openDeals: opps.length, pipeline, weighted, wonMtd: wonMtdByOwner.get(personId) ?? 0 };
   }
 
   const groups: TeamRollupGroup[] = [];
@@ -202,7 +169,6 @@ export async function getTeamRollup(requestingUserId: string, requestingRole: Ro
       openDeals: metrics.openDeals,
       pipeline: metrics.pipeline,
       wonMtd: metrics.wonMtd,
-      quota: metrics.quota,
     }));
 
     const team = manager.sales_team_id ? salesTeamById.get(manager.sales_team_id) : undefined;

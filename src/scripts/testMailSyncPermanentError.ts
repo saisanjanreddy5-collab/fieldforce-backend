@@ -20,48 +20,70 @@ async function main(): Promise<void> {
   const user = await pool.query<{ id: string }>("SELECT id FROM users WHERE email = 'admin@fieldforce.local'");
   const userId = user.rows[0].id;
 
-  await pool.query(
-    `INSERT INTO microsoft_connections (user_id, ms_account_email, access_token, refresh_token, token_expires_at)
-     VALUES ($1, 'sync-test@example.com', 'fake-access', 'fake-refresh', now() + interval '1 hour')
-     ON CONFLICT (user_id) DO UPDATE SET access_token = EXCLUDED.access_token`,
-    [userId]
+  // syncAllConnectedMailboxes() walks EVERY connected mailbox (all hitting the
+  // stubbed 404 below, so all get auto-disconnected), and the INSERT below
+  // overwrites admin's own row if one exists - snapshot every pre-existing
+  // connection so the finally block can put back exactly what was there.
+  const preExisting = await pool.query(
+    `SELECT user_id, ms_account_email, access_token, refresh_token, token_expires_at, connected_at, updated_at, mail_delta_link
+     FROM microsoft_connections`
   );
 
-  // Mutating the shared CommonJS exports object - microsoft-mail-sync-
-  // service.ts resolves the same module instance via require(), so this
-  // stub is what it actually calls, no mocking library needed.
-  const mutableMicrosoftService = microsoftService as Record<string, unknown>;
-  const realGetValidAccessToken = microsoftService.getValidAccessToken;
-  const realFetch = global.fetch;
-  mutableMicrosoftService.getValidAccessToken = async () => "fake-token";
-  global.fetch = (async () =>
-    ({
-      ok: false,
-      status: 404,
-      text: async () =>
-        JSON.stringify({
-          error: {
-            code: "MailboxNotEnabledForRESTAPI",
-            message: "The mailbox is either inactive, soft-deleted, or is hosted on-premise.",
-          },
-        }),
-    }) as unknown as Response) as typeof fetch;
-
   try {
-    await syncAllConnectedMailboxes();
+    await pool.query(
+      `INSERT INTO microsoft_connections (user_id, ms_account_email, access_token, refresh_token, token_expires_at)
+       VALUES ($1, 'sync-test@example.com', 'fake-access', 'fake-refresh', now() + interval '1 hour')
+       ON CONFLICT (user_id) DO UPDATE SET access_token = EXCLUDED.access_token`,
+      [userId]
+    );
+
+    // Mutating the shared CommonJS exports object - microsoft-mail-sync-
+    // service.ts resolves the same module instance via require(), so this
+    // stub is what it actually calls, no mocking library needed.
+    const mutableMicrosoftService = microsoftService as Record<string, unknown>;
+    const realGetValidAccessToken = microsoftService.getValidAccessToken;
+    const realFetch = global.fetch;
+    mutableMicrosoftService.getValidAccessToken = async () => "fake-token";
+    global.fetch = (async () =>
+      ({
+        ok: false,
+        status: 404,
+        text: async () =>
+          JSON.stringify({
+            error: {
+              code: "MailboxNotEnabledForRESTAPI",
+              message: "The mailbox is either inactive, soft-deleted, or is hosted on-premise.",
+            },
+          }),
+      }) as unknown as Response) as typeof fetch;
+
+    try {
+      await syncAllConnectedMailboxes();
+    } finally {
+      mutableMicrosoftService.getValidAccessToken = realGetValidAccessToken;
+      global.fetch = realFetch;
+    }
+
+    const statusAfter = await microsoftService.getConnectionStatus(userId);
+    assertEqual("Connection auto-disconnected after a permanent Graph 404", statusAfter.connected, false);
+
+    console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
-    mutableMicrosoftService.getValidAccessToken = realGetValidAccessToken;
-    global.fetch = realFetch;
+    // The test's own row is normally already gone if the fix worked - this
+    // only matters if an assertion failed or something threw part-way.
+    await pool.query("DELETE FROM microsoft_connections WHERE user_id = $1", [userId]);
+    for (const row of preExisting.rows) {
+      await pool.query(
+        `INSERT INTO microsoft_connections
+           (user_id, ms_account_email, access_token, refresh_token, token_expires_at, connected_at, updated_at, mail_delta_link)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (user_id) DO UPDATE SET ms_account_email = EXCLUDED.ms_account_email, access_token = EXCLUDED.access_token,
+           refresh_token = EXCLUDED.refresh_token, token_expires_at = EXCLUDED.token_expires_at, connected_at = EXCLUDED.connected_at,
+           updated_at = EXCLUDED.updated_at, mail_delta_link = EXCLUDED.mail_delta_link`,
+        [row.user_id, row.ms_account_email, row.access_token, row.refresh_token, row.token_expires_at, row.connected_at, row.updated_at, row.mail_delta_link]
+      );
+    }
   }
-
-  const statusAfter = await microsoftService.getConnectionStatus(userId);
-  assertEqual("Connection auto-disconnected after a permanent Graph 404", statusAfter.connected, false);
-
-  console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
-
-  // Cleanup is a no-op if the fix worked (the row is already gone) - this
-  // only matters if the assertion above failed and left the row behind.
-  await pool.query("DELETE FROM microsoft_connections WHERE user_id = $1", [userId]);
 
   if (failures > 0) {
     process.exitCode = 1;

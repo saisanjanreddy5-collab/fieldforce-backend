@@ -124,6 +124,14 @@ router.post("/:id/claim", requirePermission("leads.claim"), leadController.claim
 router.post("/:id/qualify", requirePermission("leads.qualify"), leadController.qualify);
 router.post("/:id/escalate-to-slc", requirePermission("leads.escalate"), leadController.escalateToSlc);
 router.get("/:id/swap-candidates", requirePermission("leads.reassign"), leadController.getSwapCandidates);
+// The ranked Field Sales list (closest, available, least busy first) for the
+// Send to Field Sales and Reassign dialogs - ?mode=reassign leaves out the
+// current owner.
+router.get(
+  "/:id/field-recommendations",
+  requireAnyPermission("leads.send_to_field", "leads.reassign"),
+  leadController.getFieldRecommendations
+);
 router.post("/:id/send-to-field", requirePermission("leads.send_to_field"), validateBody(sendToFieldSchema), leadController.sendToField);
 router.post("/:id/reassign", requirePermission("leads.reassign"), validateBody(reassignLeadSchema), leadController.reassign);
 

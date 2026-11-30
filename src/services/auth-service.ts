@@ -7,7 +7,7 @@ import { queueEmployeeHelpdeskSync } from "./frappe-helpdesk-service";
 import { ApiError } from "../utils/api-error";
 import { getEffectivePermissions } from "./permission-service";
 import { assertLevelAssignable, getLevelSecurityTier } from "./level-service";
-import { assertActorIsRealAdmin, getNextEmployeeCode } from "./user-service";
+import { assertActorIsRealAdmin, findAccountConflicts, getNextEmployeeCode } from "./user-service";
 import { listUserTerritories, resolveTerritories, saveTerritories, TerritoryInput } from "./user-territory-service";
 import { recordAuditEvent } from "./audit-log-service";
 import { Role, ROLES } from "../utils/roles";
@@ -35,7 +35,6 @@ interface UserRow {
   office_id: string | null;
   division_channel_id: string | null;
   customer_category_id: string | null;
-  operation_type: string | null;
   is_active: boolean;
   created_at: string;
   // Only present on the joined query getUserById runs (for /auth/me, which
@@ -69,7 +68,6 @@ export interface RegisterInput {
   employeeCode?: string;
   status?: string;
   levelId?: string;
-  operationType?: "COCO" | "FOFO" | "Both";
   pincodes?: string[];
   territories?: TerritoryInput[];
 }
@@ -98,7 +96,6 @@ function toPublicUser(row: UserRow) {
     officeId: row.office_id,
     divisionChannelId: row.division_channel_id,
     customerCategoryId: row.customer_category_id,
-    operationType: row.operation_type,
     isActive: row.is_active,
     managerName: row.manager_name ?? null,
   };
@@ -138,9 +135,14 @@ async function signRefreshToken(user: UserRow): Promise<string> {
 }
 
 export async function registerUser(input: RegisterInput, actorId?: string) {
-  const existing = await pool.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [input.email]);
-  if (existing.rows.length > 0) {
-    throw new ApiError(409, "A user with this email already exists");
+  // Emails are one account each whatever their upper/lower case, and a
+  // mobile belongs to one person (the Call button rings it).
+  const conflicts = await findAccountConflicts({ email: input.email, mobile: input.mobile });
+  if (conflicts.email) {
+    throw new ApiError(409, `This email is already used by ${conflicts.email.name}'s account`, { field: "email" });
+  }
+  if (conflicts.mobile) {
+    throw new ApiError(409, `This mobile number is already used by ${conflicts.mobile.name}`, { field: "mobile" });
   }
 
   if (input.territory) {
@@ -195,9 +197,9 @@ export async function registerUser(input: RegisterInput, actorId?: string) {
     result = await client.query<UserRow>(
       `INSERT INTO users (
          name, email, password_hash, role, manager_id, district_id, area_id,
-         smartflo_agent_number, mobile, territory, employee_code, status, level_id, operation_type
+         smartflo_agent_number, mobile, territory, employee_code, status, level_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12, 'active'), $13, $14)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12, 'active'), $13)
        RETURNING *`,
       [
         input.name,
@@ -214,7 +216,6 @@ export async function registerUser(input: RegisterInput, actorId?: string) {
         employeeCode,
         input.status || null,
         input.levelId || null,
-        input.operationType || null,
       ]
     );
 
@@ -254,7 +255,9 @@ export async function registerUser(input: RegisterInput, actorId?: string) {
 }
 
 export async function loginUser(email: string, password: string) {
-  const result = await pool.query<UserRow>("SELECT * FROM users WHERE email = $1", [email]);
+  // Whatever case they type it in (new accounts are stored in lowercase;
+  // older ones may not be).
+  const result = await pool.query<UserRow>("SELECT * FROM users WHERE LOWER(email) = LOWER($1)", [email.trim()]);
   const user = result.rows[0];
 
   if (!user || !user.is_active) {

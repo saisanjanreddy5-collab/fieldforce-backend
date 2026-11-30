@@ -1,3 +1,4 @@
+import bcrypt from "bcryptjs";
 import { pool } from "../config/db";
 import { createLead, isLeadVisibleToUser, listLeadsHandedOffByUser } from "../services/lead-service";
 import { escalateToSlc, qualifyLead, sendToField, logCallDisposition, startFlc } from "../services/lead-call-center-service";
@@ -23,18 +24,32 @@ function assertTrue(label: string, condition: boolean): void {
 }
 
 async function main(): Promise<void> {
+  const runTag = String(Date.now());
   const cc1 = await pool.query<{ id: string }>("SELECT id FROM users WHERE email = 'cc1@test.local'");
   const cc1Id = cc1.rows[0].id;
   const cc2 = await pool.query<{ id: string }>("SELECT id FROM users WHERE email = 'cc2@test.local'");
   const cc2Id = cc2.rows[0].id;
 
   const createdLeadIds: string[] = [];
+  const createdUserIds: string[] = [];
 
   try {
+    // Send to Field Sales needs at least one eligible field person - a
+    // throwaway one covering the lead's pincode guarantees there is.
+    const passwordHash = await bcrypt.hash("Password123", 4);
+    const fieldUser = await pool.query<{ id: string }>(
+      `INSERT INTO users (name, email, password_hash, role, is_active, status)
+       VALUES ('Universal Visibility Field Test', $1, $2, 'agent', true, 'active') RETURNING id`,
+      [`universal-vis-field-${runTag}@test.local`, passwordHash]
+    );
+    createdUserIds.push(fieldUser.rows[0].id);
+    await pool.query("INSERT INTO employee_pincodes (user_id, pincode) VALUES ($1, '560048')", [fieldUser.rows[0].id]);
+
     // cc1 walks a lead all the way through to Field Sales - cc2 never
     // touches it and has no personal lead_shares grant on it.
+    const leadName = `Universal Visibility Test ${runTag}`;
     const lead = await createLead(
-      { fullName: "Universal Visibility Test", phone: "9876500051" },
+      { fullName: leadName, phone: `9${runTag.slice(-9)}`, pincode: "560048" },
       cc1Id,
       undefined,
       { requiresQualification: true, assignToCreator: true }
@@ -65,13 +80,11 @@ async function main(): Promise<void> {
     const handedOffEntry = cc2HandedOff.find((l) => l.id === lead.id);
     assertEqual("cc2 sees it read-only (not in owner scope)", handedOffEntry?.inOwnerScope, false);
 
-    const searchResult = await globalSearch(cc2Id, "Universal Visibility Test");
+    const searchResult = await globalSearch(cc2Id, leadName);
     assertTrue(
       "cc2 can find this lead via global search even though they never owned/shared it",
       searchResult.leads.some((l) => l.id === lead.id)
     );
-
-    console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
     if (createdLeadIds.length > 0) {
       await pool.query("DELETE FROM lead_shares WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
@@ -79,8 +92,13 @@ async function main(): Promise<void> {
       await pool.query("DELETE FROM activities WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
       await pool.query("DELETE FROM leads WHERE id = ANY($1::uuid[])", [createdLeadIds]);
     }
+    if (createdUserIds.length > 0) {
+      await pool.query("DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])", [createdUserIds]);
+      await pool.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [createdUserIds]);
+    }
   }
 
+  console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   if (failures > 0) {
     process.exitCode = 1;
   }

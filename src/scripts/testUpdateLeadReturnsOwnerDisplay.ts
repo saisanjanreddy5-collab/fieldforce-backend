@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   const createdLeadIds: string[] = [];
 
   try {
-    const lead = await createLead({ fullName: "Owner Display Test Lead" }, testadminId, undefined, {});
+    const lead = await createLead({ fullName: "Owner Display Test Lead", pincode: "560048" }, testadminId, undefined, {});
     createdLeadIds.push(lead.id);
 
     const afterFlc = await startFlc(lead.id, testadminId);
