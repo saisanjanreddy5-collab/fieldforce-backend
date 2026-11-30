@@ -210,12 +210,12 @@ export interface CallCenterPerformanceFilters {
 // Calls+dispositions straight from activities (type='call'), escalation/
 // qualification rate from audit_log - the same two sources that already
 // power the Lead Detail History tab and the Leads export, just aggregated
-// per person instead of per lead. escalationRate is one blended rate, not a
-// simplification: an FLC-team person can only ever produce 'escalated'
-// events and an SLC-team person can only ever produce the SLC->Qualified
-// 'status_changed' events (sales_team_id scoping keeps these mutually
-// exclusive per person today), so summing both into one numerator is
-// correct for whichever tier a given row's person actually works.
+// per person instead of per lead. escalationRate is one blended rate: each
+// move a person makes forward counts once, whichever tier they work -
+// FLC -> SLC (an escalation) and SLC -> Qualified (a qualification).
+// Both are logged as 'status_changed' when the owner stays the same, and
+// as one combined 'escalated' event when the owner changes with the stage
+// (e.g. a colleague qualifying someone else's lead) - so all three count.
 export async function getCallCenterPerformance(requestingUserId: string, filters: CallCenterPerformanceFilters) {
   const params: unknown[] = [requestingUserId];
   const callsDateCondition = dateRangeCondition(params, filters);
@@ -263,7 +263,12 @@ export async function getCallCenterPerformance(requestingUserId: string, filters
        SELECT actor_id, COUNT(*) AS count
        FROM audit_log
        WHERE entity_type = 'lead'
-         AND (action = 'escalated' OR (action = 'status_changed' AND old_value = 'SLC' AND new_value = 'Qualified'))
+         AND (
+           action = 'escalated'
+           OR (action = 'status_changed' AND (
+             (old_value = 'FLC' AND new_value = 'SLC') OR (old_value = 'SLC' AND new_value = 'Qualified')
+           ))
+         )
          ${auditDateCondition}
        GROUP BY actor_id
      ) esc ON esc.actor_id = u.id

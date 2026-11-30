@@ -182,6 +182,12 @@ export const getSwapCandidates = asyncHandler(async (req: Request, res: Response
   sendSuccess(res, candidates);
 });
 
+export const getFieldRecommendations = asyncHandler(async (req: Request, res: Response) => {
+  const mode = req.query.mode === "reassign" ? "reassign" : "send";
+  const result = await leadCallCenterService.getFieldRecommendations(String(req.params.id), req.user!.id, mode);
+  sendSuccess(res, result);
+});
+
 export const sendToField = asyncHandler(async (req: Request, res: Response) => {
   const lead = await leadCallCenterService.sendToField(String(req.params.id), req.user!.id, req.body.ownerId, req.ip);
   sendSuccess(res, lead, "Sent to Field Sales");

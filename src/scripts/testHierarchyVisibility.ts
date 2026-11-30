@@ -2,6 +2,7 @@ import { pool } from "../config/db";
 import { registerUser } from "../services/auth-service";
 import { createLead, isLeadVisibleToUser, shareLead } from "../services/lead-service";
 import { ROLES, Role } from "../utils/roles";
+import { deleteLeadsCompletely } from "./test-cleanup";
 
 // Reproduces the exact worked example from the spec:
 //   Sanjan, Hari, Indra, Revanth all report to Manoj.
@@ -71,25 +72,33 @@ async function main(): Promise<void> {
 
   console.log("Users ready:", ids);
 
-  const lead = await createLead({ fullName: "Test Lead For Hierarchy Visibility" }, ids.sanjan);
-  console.log("Lead created:", lead.id, "owned by Sanjan");
+  // The users above are persistent fixtures (found-or-created, reused every
+  // run); the lead is created fresh each run, so it's removed again below.
+  const createdLeadIds: string[] = [];
+  try {
+    const lead = await createLead({ fullName: "Test Lead For Hierarchy Visibility" }, ids.sanjan);
+    createdLeadIds.push(lead.id);
+    console.log("Lead created:", lead.id, "owned by Sanjan");
 
-  console.log("\n--- Before sharing (Rule A only) ---");
-  assertEqual("Sanjan (owner) can see the lead", await isLeadVisibleToUser(lead.id, ids.sanjan), true);
-  assertEqual("Manoj (Sanjan's manager) can see the lead", await isLeadVisibleToUser(lead.id, ids.manoj), true);
-  assertEqual("Raju (Manoj's manager) can see the lead", await isLeadVisibleToUser(lead.id, ids.raju), true);
-  assertEqual("Omkar (different branch) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.omkar), false);
-  assertEqual("Charan (different branch) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.charan), false);
-  assertEqual("Hari (Sanjan's sibling) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.hari), false);
-  assertEqual("Indra (Sanjan's sibling) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.indra), false);
-  assertEqual("Revanth (Sanjan's sibling) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.revanth), false);
+    console.log("\n--- Before sharing (Rule A only) ---");
+    assertEqual("Sanjan (owner) can see the lead", await isLeadVisibleToUser(lead.id, ids.sanjan), true);
+    assertEqual("Manoj (Sanjan's manager) can see the lead", await isLeadVisibleToUser(lead.id, ids.manoj), true);
+    assertEqual("Raju (Manoj's manager) can see the lead", await isLeadVisibleToUser(lead.id, ids.raju), true);
+    assertEqual("Omkar (different branch) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.omkar), false);
+    assertEqual("Charan (different branch) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.charan), false);
+    assertEqual("Hari (Sanjan's sibling) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.hari), false);
+    assertEqual("Indra (Sanjan's sibling) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.indra), false);
+    assertEqual("Revanth (Sanjan's sibling) cannot see the lead", await isLeadVisibleToUser(lead.id, ids.revanth), false);
 
-  console.log("\n--- Sharing the lead with Charan (Rule B) ---");
-  await shareLead(lead.id, ids.charan, ids.sanjan);
-  assertEqual("Charan can now see the lead after being shared with", await isLeadVisibleToUser(lead.id, ids.charan), true);
-  assertEqual("Omkar still cannot see the lead (share was only with Charan)", await isLeadVisibleToUser(lead.id, ids.omkar), false);
+    console.log("\n--- Sharing the lead with Charan (Rule B) ---");
+    await shareLead(lead.id, ids.charan, ids.sanjan);
+    assertEqual("Charan can now see the lead after being shared with", await isLeadVisibleToUser(lead.id, ids.charan), true);
+    assertEqual("Omkar still cannot see the lead (share was only with Charan)", await isLeadVisibleToUser(lead.id, ids.omkar), false);
 
-  console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
+    console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
+  } finally {
+    await deleteLeadsCompletely(createdLeadIds);
+  }
 
   if (failures > 0) {
     process.exitCode = 1;

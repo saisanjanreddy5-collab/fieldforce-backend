@@ -4,6 +4,7 @@ import { ApiError } from "../utils/api-error";
 import * as leadService from "./lead-service";
 import * as leadCategoryService from "./lead-category-service";
 import * as leadDocumentService from "./lead-document-service";
+import { knownPincodeIn } from "./lead-location-service";
 
 interface CampaignRow {
   id: string;
@@ -326,6 +327,9 @@ export async function submitPublicCapture(
       phone: input.phone.trim(),
       email: fieldConfig.email ? input.email?.trim() || undefined : undefined,
       addressLine1: input.cityOrPincode.trim(),
+      // A real pincode typed there also becomes the lead's pincode (its
+      // city and state then fill in) - anything else stays address text.
+      pincode: await knownPincodeIn(input.cityOrPincode),
       category: row.default_category ?? undefined,
       investmentCapacity: fieldConfig.investmentCapacity ? input.investmentCapacity : undefined,
       existingBusiness: fieldConfig.existingStore && input.existingStore ? "Yes" : undefined,

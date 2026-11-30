@@ -45,10 +45,8 @@ export const updateUserSchema = z.object({
   // every other field here). true/false, not a tri-state - there's no
   // separate "deleted" state in the app itself, only this.
   isActive: z.boolean().optional(),
-  // Same pair as registerSchema - field employees only. pincodes is a full
-  // replace, not a diff: submitting [] clears every pincode this person
-  // covers.
-  operationType: z.enum(["COCO", "FOFO", "Both"]).or(z.literal("")).optional(),
+  // Field employees only. A full replace, not a diff: submitting [] clears
+  // every pincode this person covers.
   pincodes: z.array(z.string().trim().min(1)).optional(),
   // Full replace, [] clears. When sent, the person's pincodes are rebuilt
   // from these locations (plus any `pincodes` sent in the same request).
@@ -56,6 +54,21 @@ export const updateUserSchema = z.object({
 });
 
 export const listUsersQuerySchema = paginationQuerySchema;
+
+// POST /users/territories/preview - what a set of locations would cover,
+// before saving it.
+export const previewTerritoriesSchema = z.object({
+  territories: z.array(territorySchema).max(500),
+});
+
+// GET /users/availability - is this email / mobile already someone's?
+export const accountAvailabilityQuerySchema = z
+  .object({
+    email: z.string().trim().max(255).optional(),
+    mobile: z.string().trim().max(20).optional(),
+    excludeUserId: z.string().uuid().optional(),
+  })
+  .refine((q) => q.email || q.mobile, { message: "email or mobile is required", path: ["email"] });
 
 export const listUserTerritoriesQuerySchema = z.object({
   userId: z.string().uuid().optional(),

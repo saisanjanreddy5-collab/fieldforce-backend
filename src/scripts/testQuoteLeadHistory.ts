@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { deleteLeadsCompletely } from "./test-cleanup";
 import { createLead, getLeadTimeline } from "../services/lead-service";
 import { createQuote, updateQuote, updateQuoteStatus } from "../services/quote-service";
 import { convertLeadToOpportunity } from "../services/opportunity-service";
@@ -58,15 +59,9 @@ async function main(): Promise<void> {
 
     console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
-    if (createdLeadIds.length > 0) {
-      await pool.query("DELETE FROM quote_versions WHERE quote_id IN (SELECT id FROM quotes WHERE lead_id = ANY($1::uuid[]))", [createdLeadIds]);
-      await pool.query("DELETE FROM quotes WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM opportunities WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM customers WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM activities WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM audit_log WHERE entity_type IN ('lead','opportunity') AND entity_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM leads WHERE id = ANY($1::uuid[])", [createdLeadIds]);
-    }
+    // Also removes the quote + versions, opportunity, customer, activities
+    // and every History row about any of them (not just the lead's own).
+    await deleteLeadsCompletely(createdLeadIds);
   }
 
   if (failures > 0) {

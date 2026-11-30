@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { deleteLeadsCompletely } from "./test-cleanup";
 import { createLead } from "../services/lead-service";
 import { convertLeadToOpportunity } from "../services/opportunity-service";
 import { escalateToSlc, logCallDisposition, qualifyLead, sendToField, startFlc } from "../services/lead-call-center-service";
@@ -38,26 +39,26 @@ async function main(): Promise<void> {
 
   try {
     // --- New stage: rejected ---
-    const leadNew = await createLead({ fullName: "Stage Gate Test - New" }, testadminId, undefined, {});
+    const leadNew = await createLead({ fullName: "Stage Gate Test - New", pincode: "560048" }, testadminId, undefined, {});
     createdLeadIds.push(leadNew.id);
     assertTrue("Fresh lead starts at New", leadNew.status === "New");
     await expectRejected("Opportunity creation rejected at New stage", convertLeadToOpportunity(leadNew.id, {}, testadminId));
 
     // --- FLC stage: rejected ---
-    const leadFlc = await createLead({ fullName: "Stage Gate Test - FLC" }, testadminId, undefined, {});
+    const leadFlc = await createLead({ fullName: "Stage Gate Test - FLC", pincode: "560048" }, testadminId, undefined, {});
     createdLeadIds.push(leadFlc.id);
     await startFlc(leadFlc.id, testadminId);
     await expectRejected("Opportunity creation rejected at FLC stage", convertLeadToOpportunity(leadFlc.id, {}, testadminId));
 
     // --- SLC stage: rejected ---
-    const leadSlc = await createLead({ fullName: "Stage Gate Test - SLC" }, testadminId, undefined, {});
+    const leadSlc = await createLead({ fullName: "Stage Gate Test - SLC", pincode: "560048" }, testadminId, undefined, {});
     createdLeadIds.push(leadSlc.id);
     await startFlc(leadSlc.id, testadminId);
     await escalateToSlc(leadSlc.id, testadminId);
     await expectRejected("Opportunity creation rejected at SLC stage", convertLeadToOpportunity(leadSlc.id, {}, testadminId));
 
     // --- Qualified, but still with Call Center (never sent to Field Sales): rejected ---
-    const leadQualifiedNotSent = await createLead({ fullName: "Stage Gate Test - Qualified Not Sent" }, testadminId, undefined, {});
+    const leadQualifiedNotSent = await createLead({ fullName: "Stage Gate Test - Qualified Not Sent", pincode: "560048" }, testadminId, undefined, {});
     createdLeadIds.push(leadQualifiedNotSent.id);
     await startFlc(leadQualifiedNotSent.id, testadminId);
     await escalateToSlc(leadQualifiedNotSent.id, testadminId);
@@ -69,7 +70,7 @@ async function main(): Promise<void> {
     );
 
     // --- Actually sent to Field Sales: succeeds ---
-    const leadSentToField = await createLead({ fullName: "Stage Gate Test - Sent To Field" }, testadminId, undefined, {});
+    const leadSentToField = await createLead({ fullName: "Stage Gate Test - Sent To Field", pincode: "560048" }, testadminId, undefined, {});
     createdLeadIds.push(leadSentToField.id);
     await startFlc(leadSentToField.id, testadminId);
     await escalateToSlc(leadSentToField.id, testadminId);
@@ -81,15 +82,9 @@ async function main(): Promise<void> {
 
     console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
-    if (createdLeadIds.length > 0) {
-      await pool.query("DELETE FROM opportunities WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM customers WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM activities WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM audit_log WHERE entity_type IN ('lead','opportunity') AND entity_id = ANY($1::uuid[])", [
-        createdLeadIds,
-      ]);
-      await pool.query("DELETE FROM leads WHERE id = ANY($1::uuid[])", [createdLeadIds]);
-    }
+    // Also removes the opportunity, customer, activities and every History
+    // row about any of them (not just the lead's own).
+    await deleteLeadsCompletely(createdLeadIds);
   }
 
   if (failures > 0) {

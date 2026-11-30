@@ -33,12 +33,19 @@ function assertConfigured(): void {
   }
 }
 
+// The phone Smartflo rings first: the calling number someone set on their
+// own Profile, else their Mobile from their user record (stored as typed,
+// e.g. "+91 98xxx xxxxx" - sent as its last 10 digits).
 async function getAgentNumber(userId: string): Promise<string | null> {
-  const result = await pool.query<{ smartflo_agent_number: string | null }>(
-    "SELECT smartflo_agent_number FROM users WHERE id = $1",
+  const result = await pool.query<{ smartflo_agent_number: string | null; mobile: string | null }>(
+    "SELECT smartflo_agent_number, mobile FROM users WHERE id = $1",
     [userId]
   );
-  return result.rows[0]?.smartflo_agent_number ?? null;
+  const row = result.rows[0];
+  const own = row?.smartflo_agent_number?.trim();
+  if (own) return own;
+  const mobileDigits = (row?.mobile ?? "").replace(/\D/g, "").slice(-10);
+  return mobileDigits.length === 10 ? mobileDigits : null;
 }
 
 // overridePhone/contactName let this dial a specific contact's own number
@@ -69,7 +76,7 @@ export async function initiateCallForLead(
 
   const agentNumber = await getAgentNumber(requestingUserId);
   if (!agentNumber) {
-    throw new ApiError(409, "Set your calling number from your profile (top right) first");
+    throw new ApiError(409, "Add your mobile number, or set a calling number from your profile (top right), first");
   }
 
   let destinationNumber = overridePhone;

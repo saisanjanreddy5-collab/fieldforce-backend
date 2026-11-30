@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { deleteAuditRowsFor, deleteLeadsCompletely } from "./test-cleanup";
 import { createLeadSchema } from "../validators/lead-validator";
 import { getLeadById } from "../services/lead-service";
 import * as qrCampaignService from "../services/qr-campaign-service";
@@ -130,13 +131,13 @@ async function main(): Promise<void> {
     console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
   } finally {
     if (createdLeaveRequestIds.length > 0) {
+      await deleteAuditRowsFor(createdLeaveRequestIds);
       await pool.query("DELETE FROM leave_requests WHERE id = ANY($1::uuid[])", [createdLeaveRequestIds]);
     }
-    if (createdLeadIds.length > 0) {
-      await pool.query("DELETE FROM consents WHERE lead_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM audit_log WHERE entity_type = 'lead' AND entity_id = ANY($1::uuid[])", [createdLeadIds]);
-      await pool.query("DELETE FROM leads WHERE id = ANY($1::uuid[])", [createdLeadIds]);
-    }
+    // Also removes the consents and every History row about the leads - the
+    // consent_granted entries are entity_type 'consent' (keyed by the lead
+    // id), so an entity_type = 'lead' filter alone used to leave them behind.
+    await deleteLeadsCompletely(createdLeadIds);
     if (campaignId) {
       await pool.query("DELETE FROM campaigns WHERE id = $1", [campaignId]);
     }

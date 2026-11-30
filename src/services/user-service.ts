@@ -21,6 +21,44 @@ export async function getNextEmployeeCode(): Promise<string> {
   return `EMP-${String(next).padStart(3, "0")}`;
 }
 
+// A mobile as its last 10 digits, so "+91 98xxx xxxxx", "98xxx-xxxxx" and
+// "98xxxxxxxx" all compare equal. null when there aren't 10 digits.
+export function mobileKey(mobile: string | null | undefined): string | null {
+  const digits = (mobile ?? "").replace(/\D/g, "").slice(-10);
+  return digits.length === 10 ? digits : null;
+}
+
+export interface AccountConflicts {
+  email?: { userId: string; name: string };
+  mobile?: { userId: string; name: string };
+}
+
+// Who already has this email (any upper/lower case) or this mobile (same
+// last 10 digits) - other than `excludeUserId`, the person being edited.
+// One source of truth for create, edit and the form's live check.
+export async function findAccountConflicts(input: { email?: string; mobile?: string; excludeUserId?: string }): Promise<AccountConflicts> {
+  const conflicts: AccountConflicts = {};
+  const email = input.email?.trim();
+  if (email) {
+    const r = await pool.query<{ id: string; name: string }>(
+      "SELECT id, name FROM users WHERE LOWER(email) = LOWER($1) AND ($2::uuid IS NULL OR id <> $2) LIMIT 1",
+      [email, input.excludeUserId ?? null]
+    );
+    if (r.rows[0]) conflicts.email = { userId: r.rows[0].id, name: r.rows[0].name };
+  }
+  const key = mobileKey(input.mobile);
+  if (key) {
+    const r = await pool.query<{ id: string; name: string }>(
+      `SELECT id, name FROM users
+       WHERE right(regexp_replace(coalesce(mobile, ''), '\\D', '', 'g'), 10) = $1 AND ($2::uuid IS NULL OR id <> $2)
+       LIMIT 1`,
+      [key, input.excludeUserId ?? null]
+    );
+    if (r.rows[0]) conflicts.mobile = { userId: r.rows[0].id, name: r.rows[0].name };
+  }
+  return conflicts;
+}
+
 export interface UpdateUserInput {
   name?: string;
   managerId?: string;
@@ -32,7 +70,6 @@ export interface UpdateUserInput {
   status?: string;
   levelId?: string;
   isActive?: boolean;
-  operationType?: string;
   pincodes?: string[];
   territories?: TerritoryInput[];
 }
@@ -58,7 +95,6 @@ interface UserRow {
   office_id: string | null;
   division_channel_id: string | null;
   customer_category_id: string | null;
-  operation_type: string | null;
   pincodes: string[] | null;
   territories: TerritoryDetail[] | null;
   is_active: boolean;
@@ -90,7 +126,6 @@ function toPublicUser(row: UserRow) {
     officeId: row.office_id,
     divisionChannelId: row.division_channel_id,
     customerCategoryId: row.customer_category_id,
-    operationType: row.operation_type,
     pincodes: row.pincodes ?? [],
     // Each location with the names behind its ids (state/city/area/pincode).
     territories: row.territories ?? [],
@@ -233,6 +268,13 @@ export async function updateUser(id: string, updates: UpdateUserInput, changedBy
     }
   }
 
+  if (updates.mobile) {
+    const conflicts = await findAccountConflicts({ mobile: updates.mobile, excludeUserId: id });
+    if (conflicts.mobile) {
+      throw new ApiError(409, `This mobile number is already used by ${conflicts.mobile.name}`, { field: "mobile" });
+    }
+  }
+
   if (updates.employeeCode) {
     const codeTaken = await pool.query<{ id: string }>(
       "SELECT id FROM users WHERE employee_code = $1 AND id <> $2",
@@ -338,7 +380,6 @@ export async function updateUser(id: string, updates: UpdateUserInput, changedBy
     employee_code: normalize(updates.employeeCode),
     status: updates.status,
     level_id: normalize(updates.levelId),
-    operation_type: normalize(updates.operationType),
     is_active: updates.isActive,
     role,
   };

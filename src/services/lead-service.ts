@@ -8,6 +8,7 @@ import { listActivitiesForLead, listCommentsForActivities } from "./activity-ser
 import * as whatsappService from "./whatsapp-service";
 import { SUBTREE_CTE } from "../utils/subtree";
 import { cleanImportedMobile, last10Digits } from "../utils/phone";
+import { describeLeadLocation, hasLocationInput, resolveLeadLocation, type LeadLocationInput } from "./lead-location-service";
 
 interface LeadRow {
   id: string;
@@ -35,6 +36,10 @@ interface LeadRow {
   state_id: string | null;
   district_id: string | null;
   area_id: string | null;
+  // Names behind the ids above (locationNameColumns) - absent on raw rows.
+  state_name?: string | null;
+  city_name?: string | null;
+  area_name?: string | null;
   address_line1: string | null;
   address_line2: string | null;
   territory: string | null;
@@ -242,6 +247,13 @@ export interface ListLeadsFilters {
 // than inventing a second, different number for the same concept.
 const HIGH_SCORE_THRESHOLD = 70;
 
+// The names behind a lead's location ids, for every lead the API returns.
+function locationNameColumns(alias: string): string {
+  return `(SELECT name FROM states WHERE id = ${alias}.state_id) AS state_name,
+          (SELECT name FROM districts WHERE id = ${alias}.district_id) AS city_name,
+          (SELECT name FROM areas WHERE id = ${alias}.area_id) AS area_name`;
+}
+
 function toPublicLead(row: LeadRow) {
   return {
     id: row.id,
@@ -269,6 +281,9 @@ function toPublicLead(row: LeadRow) {
     stateId: row.state_id,
     districtId: row.district_id,
     areaId: row.area_id,
+    stateName: row.state_name ?? null,
+    cityName: row.city_name ?? null,
+    areaName: row.area_name ?? null,
     addressLine1: row.address_line1,
     addressLine2: row.address_line2,
     territory: row.territory,
@@ -422,20 +437,11 @@ function buildInsert(fieldMap: Record<string, unknown>): { columns: string[]; pl
 }
 
 // When the creator doesn't explicitly pick an owner, try to auto-assign the
-// lead instead of defaulting it to themselves: first by an exact match
-// between the lead's territory and a salesperson's own territory (the most
-// specific signal, since a territory belongs to exactly one salesperson),
-// then by the existing state+category assignment_rules table.
+// lead instead of defaulting it to themselves, by the state+category
+// assignment_rules table. (Field Sales coverage is by location - a person's
+// states/cities/areas -> pincodes, see lead-call-center-service.ts - not by
+// the old free-text territory name, which no longer assigns anything.)
 async function resolveAutoAssignee(input: CreateLeadInput, creatorId: string): Promise<string> {
-  if (input.territory) {
-    const territoryMatch = await pool.query<{ id: string }>(
-      "SELECT id FROM users WHERE territory = $1 AND is_active = true",
-      [input.territory]
-    );
-    if (territoryMatch.rows.length > 0) {
-      return territoryMatch.rows[0].id;
-    }
-  }
 
   if (input.stateId) {
     const ruleMatch = await pool.query<{ assigned_user_id: string }>(
@@ -750,6 +756,20 @@ export async function createLead(
   ipAddress?: string | null,
   options?: CreateLeadOptions
 ) {
+  // Location checked and completed first (pincode -> area, city, state from
+  // the India Post data; an unknown pincode is refused), so everything
+  // below - including the state-based assignment rules - sees the real one.
+  if (hasLocationInput(input)) {
+    const loc = await resolveLeadLocation(input as LeadLocationInput);
+    input = {
+      ...input,
+      pincode: loc.pincode ?? undefined,
+      areaId: loc.areaId ?? undefined,
+      districtId: loc.districtId ?? undefined,
+      stateId: loc.stateId ?? undefined,
+    };
+  }
+
   // Who it goes to is worked out first (read-only lookups), so the
   // transaction below holds one connection briefly and never waits on another.
   const { ownerId, status } = await resolveStartingOwner(input, creatorId, options);
@@ -908,7 +928,7 @@ async function insertLead(
   });
 
   const result = await db.query<LeadRow>(
-    `INSERT INTO leads (${columns.join(", ")}) VALUES (${placeholders.join(", ")}) RETURNING *`,
+    `INSERT INTO leads (${columns.join(", ")}) VALUES (${placeholders.join(", ")}) RETURNING *, ${locationNameColumns("leads")}`,
     values
   );
 
@@ -1096,7 +1116,7 @@ export async function getDistinctLeadSources(): Promise<string[]> {
 export async function listLeadsHandedOffByUser(requestingUserId: string) {
   const result = await pool.query<LeadRow>(
     `${SUBTREE_CTE}
-     SELECT l.*, u.name AS owner_name, u.role AS owner_role,
+     SELECT l.*, u.name AS owner_name, u.role AS owner_role, ${locationNameColumns("l")},
        ${DUPLICATE_LEAD_COLUMNS},
        (COALESCE(l.owner_id IN (SELECT id FROM subtree), false) ${UNASSIGNED_ADMIN_CLAUSE}) AS in_owner_scope
      FROM leads l
@@ -1135,7 +1155,7 @@ export async function getLeadById(
 
   const result = await pool.query<LeadRow>(
     `${SUBTREE_CTE}
-     SELECT l.*, u.name AS owner_name, u.role AS owner_role,
+     SELECT l.*, u.name AS owner_name, u.role AS owner_role, ${locationNameColumns("l")},
        ${DUPLICATE_LEAD_COLUMNS},
        -- Mirrors isLeadInOwnerScope exactly (same subtree membership +
        -- unassigned-admin clause) - the frontend's signal for "can I
@@ -1274,7 +1294,7 @@ export async function listLeadsForUser(requestingUserId: string, filters: ListLe
     pool.query<{ count: string }>(`${SUBTREE_CTE} SELECT COUNT(*) FROM leads l WHERE ${whereClause}`, params),
     pool.query<LeadRow>(
     `${SUBTREE_CTE}
-     SELECT l.*, u.name AS owner_name, u.role AS owner_role,
+     SELECT l.*, u.name AS owner_name, u.role AS owner_role, ${locationNameColumns("l")},
        ${DUPLICATE_LEAD_COLUMNS},
        EXISTS (
          SELECT 1 FROM activities a
@@ -1490,7 +1510,8 @@ const FIELD_AUDIT_LABELS: Partial<Record<keyof LeadRow, string>> = {
   email: "Email",
   website: "Website",
   preferred_language: "Preferred language",
-  pincode: "Pincode",
+  // pincode: logged with the rest of the location as one entry (see the
+  // "updated the location" event in updateLead).
   address_line1: "Address line 1",
   address_line2: "Address line 2",
   territory: "Territory",
@@ -1557,7 +1578,11 @@ export async function updateLead(
   // on-Converted side effect both live.
   updates: Partial<CreateLeadInput> & { status?: string },
   requestingUserId: string,
-  ipAddress?: string | null
+  ipAddress?: string | null,
+  // Why the owner changed, written so it reads after the actor's name in
+  // History ("sent this lead to Field Sales - Covers pincode 560048 · 3
+  // open leads"). Without it, the generic reassignment line is used.
+  options?: { ownerChangeSummary?: string }
 ) {
   const inScope = await isLeadInOwnerScope(leadId, requestingUserId);
   if (!inScope) {
@@ -1574,6 +1599,24 @@ export async function updateLead(
   // dedicated tracking - this is what the full row read is for.
   const beforeResult = await pool.query<LeadRow>("SELECT * FROM leads WHERE id = $1", [leadId]);
   const before = beforeResult.rows[0] ?? null;
+
+  // Any location field sent -> the whole location is re-checked and
+  // completed, starting from what's saved (so sending just a new pincode
+  // re-derives its area, city and state; the pincode always wins).
+  if (before && hasLocationInput(updates)) {
+    const sent = updates as LeadLocationInput;
+    const explicit = new Set((["pincode", "areaId", "districtId", "stateId"] as const).filter((k) => sent[k] !== undefined));
+    const loc = await resolveLeadLocation(
+      {
+        pincode: sent.pincode !== undefined ? sent.pincode : before.pincode,
+        areaId: sent.areaId !== undefined ? sent.areaId : before.area_id,
+        districtId: sent.districtId !== undefined ? sent.districtId : before.district_id,
+        stateId: sent.stateId !== undefined ? sent.stateId : before.state_id,
+      },
+      explicit
+    );
+    updates = { ...updates, ...(loc as unknown as Partial<CreateLeadInput>) };
+  }
 
   // Same one-active-lead-per-number rule as createLead, checked only when
   // the number really changes - so editing other fields of an older
@@ -1720,7 +1763,7 @@ export async function updateLead(
          OR EXISTS (SELECT 1 FROM users ru WHERE ru.id = $${scopeUserIdx} AND ru.role = 'admin')
        ) AS in_owner_scope
      )
-     SELECT updated.*, u.name AS owner_name, u.role AS owner_role,
+     SELECT updated.*, u.name AS owner_name, u.role AS owner_role, ${locationNameColumns("updated")},
        ${DUPLICATE_LEAD_COLUMNS}
      FROM updated
      LEFT JOIN users u ON u.id = updated.owner_id
@@ -1853,7 +1896,7 @@ export async function updateLead(
           entityId: leadId,
           entityLabel: after.full_name,
           action: "owner_reassigned",
-          summary: `Salesperson reassigned - ${after.full_name}`,
+          summary: options?.ownerChangeSummary ?? `Salesperson reassigned - ${after.full_name}`,
           oldValue: oldOwnerName,
           newValue: newOwnerName,
           actorId: requestingUserId,
@@ -1894,6 +1937,25 @@ export async function updateLead(
         summary: `updated the ${label.toLowerCase()}`,
         oldValue: oldDisplay,
         newValue: newDisplay,
+        actorId: requestingUserId,
+        ipAddress,
+      });
+    }
+
+    // The location as one History entry, in words ("560048 · Hoodi B.O ·
+    // Bengaluru Urban, Karnataka") - its parts are ids, and a new pincode
+    // moves all four together anyway.
+    const locationKey = (r: LeadRow) => [r.pincode, r.area_id, r.district_id, r.state_id].join("|");
+    if (locationKey(before) !== locationKey(after)) {
+      const [oldText, newText] = await Promise.all([describeLeadLocation(before), describeLeadLocation(after)]);
+      await recordAuditEvent({
+        entityType: "lead",
+        entityId: leadId,
+        entityLabel: after.full_name,
+        action: "lead_field_updated",
+        summary: "updated the location",
+        oldValue: oldText,
+        newValue: newText,
         actorId: requestingUserId,
         ipAddress,
       });

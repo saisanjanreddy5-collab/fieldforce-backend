@@ -12,6 +12,7 @@ import {
 } from "../services/activity-service";
 import { ApiError } from "../utils/api-error";
 import { ROLES, Role } from "../utils/roles";
+import { deleteLeadsCompletely } from "./test-cleanup";
 
 // Phase 3C correction pass:
 //   1. Lead conversion is a mutation (it also flips the source lead's status
@@ -96,50 +97,62 @@ async function main(): Promise<void> {
   }
   console.log("Users ready:", ids);
 
-  console.log("\n--- Scenario A: shared-but-not-owned lead cannot be converted ---");
-  const leadA = await createLead({ fullName: "P3Cfix Conversion Test Lead A" }, ids.owner);
-  // Opportunity creation now requires the lead to have reached Qualified -
-  // this test is about ownership/authorization, not the Call Center
-  // pipeline, so bump the stage directly rather than escalating for real.
-  await pool.query("UPDATE leads SET status = 'Qualified' WHERE id = $1", [leadA.id]);
-  await shareLead(leadA.id, ids.peer, ids.owner);
-  assertEqual("peer can view the shared lead", await isLeadVisibleToUser(leadA.id, ids.peer), true);
-  assertEqual("peer is NOT in owner scope for the shared lead", await isLeadInOwnerScope(leadA.id, ids.peer), false);
-  await assertDeniedWith403("peer (shared, not owner) cannot convert the lead", () =>
-    convertLeadToOpportunity(leadA.id, { name: "should fail" }, ids.peer)
-  );
+  // The users above are persistent fixtures (found-or-created, reused every
+  // run). The leads - and the opportunities, customers, activities, comments,
+  // shares and History rows created from them - are fresh each run and are
+  // removed again below, even if an assertion throws.
+  const createdLeadIds: string[] = [];
+  try {
+    console.log("\n--- Scenario A: shared-but-not-owned lead cannot be converted ---");
+    const leadA = await createLead({ fullName: "P3Cfix Conversion Test Lead A" }, ids.owner);
+    createdLeadIds.push(leadA.id);
+    // Opportunity creation now requires the lead to have reached Qualified -
+    // this test is about ownership/authorization, not the Call Center
+    // pipeline, so bump the stage directly rather than escalating for real.
+    await pool.query("UPDATE leads SET status = 'Qualified' WHERE id = $1", [leadA.id]);
+    await shareLead(leadA.id, ids.peer, ids.owner);
+    assertEqual("peer can view the shared lead", await isLeadVisibleToUser(leadA.id, ids.peer), true);
+    assertEqual("peer is NOT in owner scope for the shared lead", await isLeadInOwnerScope(leadA.id, ids.peer), false);
+    await assertDeniedWith403("peer (shared, not owner) cannot convert the lead", () =>
+      convertLeadToOpportunity(leadA.id, { name: "should fail" }, ids.peer)
+    );
 
-  console.log("\n--- Scenario B: real owner/subtree user retains conversion behavior ---");
-  await assertSucceeds("owner can convert their own lead", () =>
-    convertLeadToOpportunity(leadA.id, { name: "P3Cfix Opp A" }, ids.owner)
-  );
+    console.log("\n--- Scenario B: real owner/subtree user retains conversion behavior ---");
+    await assertSucceeds("owner can convert their own lead", () =>
+      convertLeadToOpportunity(leadA.id, { name: "P3Cfix Opp A" }, ids.owner)
+    );
 
-  const leadB = await createLead({ fullName: "P3Cfix Conversion Test Lead B" }, ids.owner);
-  await pool.query("UPDATE leads SET status = 'Qualified' WHERE id = $1", [leadB.id]);
-  await assertSucceeds("manager (subtree, not direct owner) can convert a subordinate's lead", () =>
-    convertLeadToOpportunity(leadB.id, { name: "P3Cfix Opp B" }, ids.manager)
-  );
+    const leadB = await createLead({ fullName: "P3Cfix Conversion Test Lead B" }, ids.owner);
+    createdLeadIds.push(leadB.id);
+    await pool.query("UPDATE leads SET status = 'Qualified' WHERE id = $1", [leadB.id]);
+    await assertSucceeds("manager (subtree, not direct owner) can convert a subordinate's lead", () =>
+      convertLeadToOpportunity(leadB.id, { name: "P3Cfix Opp B" }, ids.manager)
+    );
 
-  console.log("\n--- Scenario C: shared activity - view/comment allowed, update/delete denied ---");
-  const leadC = await createLead({ fullName: "P3Cfix Activity Test Lead C" }, ids.owner);
-  const activity = await createActivityForLead(leadC.id, { type: "call", subject: "P3Cfix test activity" }, ids.owner);
-  await shareLead(leadC.id, ids.peer, ids.owner);
+    console.log("\n--- Scenario C: shared activity - view/comment allowed, update/delete denied ---");
+    const leadC = await createLead({ fullName: "P3Cfix Activity Test Lead C" }, ids.owner);
+    createdLeadIds.push(leadC.id);
+    const activity = await createActivityForLead(leadC.id, { type: "call", subject: "P3Cfix test activity" }, ids.owner);
+    await shareLead(leadC.id, ids.peer, ids.owner);
 
-  assertEqual("peer can view the shared activity", await isActivityVisibleToUser(activity.id, ids.peer), true);
-  assertEqual(
-    "peer is NOT in owner scope for the shared activity",
-    await isActivityInOwnerScope(activity.id, ids.peer),
-    false
-  );
-  await assertSucceeds("peer (shared) CAN comment on the activity", () =>
-    addComment(activity.id, "shared user commenting", ids.peer)
-  );
-  await assertDeniedWith403("peer (shared) CANNOT update the activity", () =>
-    updateActivity(activity.id, { status: "completed" }, ids.peer)
-  );
-  await assertDeniedWith403("peer (shared) CANNOT delete the activity", () => deleteActivity(activity.id, ids.peer));
+    assertEqual("peer can view the shared activity", await isActivityVisibleToUser(activity.id, ids.peer), true);
+    assertEqual(
+      "peer is NOT in owner scope for the shared activity",
+      await isActivityInOwnerScope(activity.id, ids.peer),
+      false
+    );
+    await assertSucceeds("peer (shared) CAN comment on the activity", () =>
+      addComment(activity.id, "shared user commenting", ids.peer)
+    );
+    await assertDeniedWith403("peer (shared) CANNOT update the activity", () =>
+      updateActivity(activity.id, { status: "completed" }, ids.peer)
+    );
+    await assertDeniedWith403("peer (shared) CANNOT delete the activity", () => deleteActivity(activity.id, ids.peer));
 
-  console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
+    console.log(`\n${failures === 0 ? "ALL ASSERTIONS PASSED" : `${failures} ASSERTION(S) FAILED`}`);
+  } finally {
+    await deleteLeadsCompletely(createdLeadIds);
+  }
   if (failures > 0) {
     process.exitCode = 1;
   }

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { pool } from "../config/db";
 import { ApiError } from "../utils/api-error";
 import * as leadService from "./lead-service";
+import { knownPincodeIn } from "./lead-location-service";
 
 interface WebsiteSourceRow {
   id: string;
@@ -198,6 +199,9 @@ export async function submitWebsiteLead(apiKey: string, input: PublicWebsiteSubm
       phone: input.phone.trim(),
       email: input.email?.trim() || undefined,
       addressLine1: input.cityOrPincode?.trim() || undefined,
+      // A real pincode typed there also becomes the lead's pincode (its
+      // city and state then fill in) - anything else stays address text.
+      pincode: await knownPincodeIn(input.cityOrPincode),
       internalNotes: input.message?.trim() || undefined,
       category: row.default_category ?? undefined,
       source: "website",
