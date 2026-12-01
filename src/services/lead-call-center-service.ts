@@ -11,7 +11,16 @@ import {
 } from "./lead-service";
 import { createActivityForLead } from "./activity-service";
 import { assertLeadHasCity } from "./lead-location-service";
-import { assignmentReason, rankFieldPeople, type FieldCandidate, type FieldRecommendations } from "./field-assignment-service";
+import {
+  assignmentReason,
+  pickAutomatically,
+  rankFieldPeople,
+  waitingReason,
+  type FieldCandidate,
+  type FieldRecommendations,
+} from "./field-assignment-service";
+import { recordAuditEvent } from "./audit-log-service";
+import { getEffectivePermissions } from "./permission-service";
 
 const QUALIFIED_STAGE = "Qualified";
 const NEW_STAGE = "New";
@@ -67,12 +76,15 @@ interface LeadAssignmentFacts {
   // showing "Qualified" while the field rep works it, same as any other
   // lead at that stage) - owner_id is the one thing that actually changes.
   ownerRole: string | null;
+  // Set while it waits for an admin/manager to pick a field person.
+  fieldQueueSince: Date | null;
 }
 
 async function getLeadAssignmentFacts(leadId: string): Promise<LeadAssignmentFacts> {
   const result = await pool.query<LeadAssignmentFacts>(
     `SELECT l.status, l.pincode, l.district_id AS "districtId", l.area_id AS "areaId", l.state_id AS "stateId",
-            l.owner_id AS "ownerId", u.role AS "ownerRole"
+            l.owner_id AS "ownerId", u.role AS "ownerRole",
+            l.field_queue_since AS "fieldQueueSince"
      FROM leads l
      LEFT JOIN users u ON u.id = l.owner_id
      WHERE l.id = $1`,
@@ -315,11 +327,18 @@ export async function getFieldRecommendations(leadId: string, requestingUserId: 
   return rankForLead(facts, mode === "reassign");
 }
 
+export type FieldAssignmentOutcome =
+  | { status: "assigned"; ownerId: string; ownerName: string; reason: string }
+  | { status: "waiting"; reason: string };
+
 // Requires Qualified (with a city) first - the one deliberate checkpoint
-// before a lead leaves Call Center. The sender picks from the ranked list
-// (ownerId); without one, the recommended person - the closest available
-// one with the fewest open leads - gets it. Never a random person: the
-// History entry says exactly why that person got it.
+// before a lead leaves Call Center. Then the lead is assigned automatically
+// (see field-assignment-service.ts): the closest available field person -
+// pincode first, then city - with the fewest open leads, round robin between
+// equals. Nobody close enough = the lead waits for an admin/manager
+// (field_queue_since), who places it through the same ranked list by passing
+// ownerId - only they may choose the person. Never a random person: History
+// says exactly why that person got it, or why it's waiting.
 export async function sendToField(
   leadId: string,
   requestingUserId: string,
@@ -329,6 +348,12 @@ export async function sendToField(
   const inScope = await isLeadInOwnerScope(leadId, requestingUserId);
   if (!inScope) {
     throw new ApiError(403, "You do not have access to this lead");
+  }
+  if (chosenOwnerId) {
+    const { permissions } = await getEffectivePermissions(requestingUserId);
+    if (!permissions.includes("leads.reassign")) {
+      throw new ApiError(403, "The field person is chosen automatically - only an admin or manager can pick someone else.");
+    }
   }
 
   const facts = await getLeadAssignmentFacts(leadId);
@@ -343,21 +368,53 @@ export async function sendToField(
   if (facts.ownerRole === "agent") {
     throw new ApiError(422, "This lead is already with a field employee. Use Reassign to move it to someone else.");
   }
-
-  const { candidates } = await rankForLead(facts, false);
-  if (candidates.length === 0) {
-    throw new ApiError(422, "There's no active field person to send this lead to yet - add one in Sales force management.");
+  if (facts.fieldQueueSince && !chosenOwnerId) {
+    throw new ApiError(422, "This lead is already waiting for an admin or manager to assign a field person.");
   }
-  const chosen = chosenOwnerId ? candidates.find((c) => c.id === chosenOwnerId) : candidates.find((c) => c.recommended);
+
+  const ranked = await rankForLead(facts, false);
+  const { candidates } = ranked;
+
+  let chosen: FieldCandidate | undefined;
+  let how: string;
+  if (chosenOwnerId) {
+    chosen = candidates.find((c) => c.id === chosenOwnerId);
+    if (!chosen) {
+      throw new ApiError(422, "That person can't take field leads right now - pick someone from the list.");
+    }
+    how = "assigned a field person";
+  } else {
+    chosen = pickAutomatically(candidates);
+    how = "sent this lead to Field Sales";
+  }
+
   if (!chosen) {
-    throw new ApiError(422, "That person can't take field leads right now - pick someone from the list.");
+    // Nobody close enough - park it for an admin/manager rather than send
+    // it to someone far away. The sender keeps it (and sees it waiting).
+    const reason = waitingReason(ranked);
+    await pool.query(`UPDATE leads SET field_queue_since = now(), field_queue_reason = $2, updated_at = now() WHERE id = $1`, [leadId, reason]);
+    const name = (await pool.query<{ full_name: string }>(`SELECT full_name FROM leads WHERE id = $1`, [leadId])).rows[0]?.full_name;
+    await recordAuditEvent({
+      entityType: "lead",
+      entityId: leadId,
+      entityLabel: name,
+      action: "field_queue",
+      summary: `sent this lead to Field Sales - waiting for a manager to assign: ${reason}`,
+      actorId: requestingUserId,
+      ipAddress,
+    });
+    const lead = await getLeadById(leadId, requestingUserId);
+    const outcome: FieldAssignmentOutcome = { status: "waiting", reason };
+    return { lead, assignment: outcome };
   }
 
-  const updated = await updateLead(leadId, { ownerId: chosen.id }, requestingUserId, ipAddress, {
-    ownerChangeSummary: `sent this lead to Field Sales - ${assignmentReason(chosen)}`,
+  const reason = assignmentReason(chosen);
+  const lead = await updateLead(leadId, { ownerId: chosen.id }, requestingUserId, ipAddress, {
+    ownerChangeSummary: `${how} - ${reason}`,
   });
   await shareLeadBackToSender(leadId, requestingUserId);
-  return updated;
+  const outcome: FieldAssignmentOutcome = { status: "assigned", ownerId: chosen.id, ownerName: chosen.name, reason };
+  return { lead, assignment: outcome };
 }
 
 // The general-purpose swap, usable any time (not just the initial Field

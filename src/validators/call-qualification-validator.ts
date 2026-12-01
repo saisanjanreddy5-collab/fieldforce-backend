@@ -29,9 +29,9 @@ export const logCallDispositionSchema = z
   });
 
 export const sendToFieldSchema = z.object({
-  // Only required when more than one field employee covers the lead's
-  // pincode - GET /leads/:id/swap-candidates lists them so the caller can
-  // pick one; omitted when there's exactly one obvious match.
+  // Normally omitted - the lead is assigned automatically. Only an admin or
+  // manager (leads.reassign) may name the person, e.g. to place a lead that
+  // is waiting because nobody covers its pincode or city.
   ownerId: z.string().uuid().optional(),
 });
 

@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { pool } from "../config/db";
 import { createLead, isLeadInOwnerScope, isLeadVisibleToUser } from "../services/lead-service";
-import { escalateToSlc, logCallDisposition, qualifyLead, sendToField, startFlc } from "../services/lead-call-center-service";
+import { sendToFieldForTest } from "./test-field-send";
+import { escalateToSlc, logCallDisposition, qualifyLead, startFlc } from "../services/lead-call-center-service";
 
 // Verifies the client-confirmed, explicit rule: EVERY active Call Center
 // Executive can see/work ANY lead currently at FLC or SLC, regardless of
@@ -136,7 +137,7 @@ async function main(): Promise<void> {
     // client's later, separate, explicit confirmation: every active Call
     // Center Executive can look up ANY lead forever, read-only, even long
     // after it's left the floor - see CALL_CENTER_UNIVERSAL_VISIBILITY_CLAUSE.
-    await sendToField(slcLead.id, cc2Id, fieldId);
+    await sendToFieldForTest(slcLead.id, cc2Id, fieldId);
     assertEqual(
       "Non-owner call center person (cc5) loses owner scope once sent to Field Sales",
       await isLeadInOwnerScope(slcLead.id, cc5Id),

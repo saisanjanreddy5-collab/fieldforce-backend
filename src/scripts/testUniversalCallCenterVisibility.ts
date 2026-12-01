@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { pool } from "../config/db";
 import { createLead, isLeadVisibleToUser, listLeadsHandedOffByUser } from "../services/lead-service";
-import { escalateToSlc, qualifyLead, sendToField, logCallDisposition, startFlc } from "../services/lead-call-center-service";
+import { sendToFieldForTest } from "./test-field-send";
+import { escalateToSlc, qualifyLead, logCallDisposition, startFlc } from "../services/lead-call-center-service";
 import { globalSearch } from "../services/global-search-service";
 
 // Verifies the client-confirmed, explicit follow-up to today's "universal
@@ -60,7 +61,7 @@ async function main(): Promise<void> {
     await escalateToSlc(lead.id, cc1Id);
     await logCallDisposition(lead.id, { disposition: "Call Done And Interested" }, cc1Id);
     await qualifyLead(lead.id, cc1Id);
-    await sendToField(lead.id, cc1Id, undefined);
+    await sendToFieldForTest(lead.id, cc1Id, fieldUser.rows[0].id);
     const ownerCheck = await pool.query<{ role: string }>(
       "SELECT u.role FROM leads l JOIN users u ON u.id = l.owner_id WHERE l.id = $1",
       [lead.id]

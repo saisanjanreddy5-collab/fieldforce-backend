@@ -2412,6 +2412,17 @@ Regards,', 'active', 4),
     `CREATE INDEX IF NOT EXISTS idx_user_territories_district_id ON user_territories(district_id)`,
     `CREATE INDEX IF NOT EXISTS idx_user_territories_area_id ON user_territories(area_id)`,
 
+    // Automatic field assignment (field-assignment-service.ts). A lead sent to
+    // Field Sales that nobody covers by pincode or city waits here for an
+    // admin/manager to pick someone (field_queue_since = when it started
+    // waiting, field_queue_reason = why). last_field_lead_at is when a field
+    // person last got a lead - the round-robin tie-break between equally
+    // close, equally busy people.
+    `ALTER TABLE leads ADD COLUMN IF NOT EXISTS field_queue_since TIMESTAMPTZ`,
+    `ALTER TABLE leads ADD COLUMN IF NOT EXISTS field_queue_reason TEXT`,
+    `CREATE INDEX IF NOT EXISTS idx_leads_field_queue ON leads(field_queue_since) WHERE field_queue_since IS NOT NULL`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_field_lead_at TIMESTAMPTZ`,
+
     // Sales targets, incentive plans and commissions were removed entirely on
     // the product owner's request (2026-11-30) - every screen, API and
     // permission. These drop the feature's tables and clear its permissions

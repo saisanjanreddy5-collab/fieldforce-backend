@@ -1,18 +1,27 @@
 import { pool } from "../config/db";
 
-// Who should get a lead that's going to Field Sales - the same idea as
-// Salesforce/Zoho assignment rules and ServiceNow's dispatch: every eligible
-// field person is ranked, the best one is recommended with the reason, and a
-// human confirms or picks someone else. Nothing is ever assigned at random.
+// Who gets a lead that's going to Field Sales - automatic, the way
+// Salesforce/Zoho assignment rules, Dynamics 365 lead distribution and
+// ServiceNow auto-assignment work: every eligible field person is ranked and
+// the best one gets the lead straight away, with the reason in History.
+// pickAutomatically() decides when that's safe: only someone who covers the
+// lead's pincode or works in its city, and isn't on leave. Anything less
+// (they only work elsewhere in the state, or nobody) waits for an
+// admin/manager to choose, using the same ranked list. Nothing is ever
+// assigned at random.
 //
 // Ranking, most important first:
 //   1. How close their territory is to the lead:
-//        pincode - they cover the lead's exact pincode
-//        city    - they work somewhere in the lead's city
-//        state   - they work somewhere in the lead's state
+//        pincode - their territory covers the lead's pincode; the most
+//                  specific coverage first (Salesforce/Zoho/Odoo territory
+//                  rules - the local person before the generalist):
+//                    that area/pincode itself > the whole city > the whole state
+//        city    - they work somewhere else in the lead's city
+//        state   - they work somewhere else in the lead's state
 //        other   - elsewhere (only offered, never recommended over a closer one)
 //   2. Availability - someone on leave sorts after everyone available.
 //   3. Load - fewest open leads first, so work spreads evenly.
+//   4. Round robin - whoever got a field lead longest ago (never = first).
 export type FieldMatch = "pincode" | "city" | "state" | "other";
 
 export interface FieldCandidate {
@@ -21,10 +30,15 @@ export interface FieldCandidate {
   email: string;
   designation: string | null;
   match: FieldMatch;
+  // For a pincode match, how specific their coverage is: 0 = that area or
+  // pincode itself, 1 = the whole city, 2 = the whole state.
+  coverage: number;
   reason: string;
   openLeads: number;
   onLeave: boolean;
   recommended: boolean;
+  // When they last got a field lead (round-robin tie-break); null = never.
+  lastFieldLeadAt: string | null;
 }
 
 export interface FieldRecommendations {
@@ -64,14 +78,28 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
     designation: string | null;
     status: string;
     m_pin: boolean;
+    cov_area: boolean;
+    cov_city: boolean;
+    cov_state: boolean;
     m_city: boolean;
     m_state: boolean;
     open_leads: number;
+    last_field_lead_at: Date | null;
   }>(
-    `SELECT u.id, u.name, u.email, u.designation, u.status,
+    `SELECT u.id, u.name, u.email, u.designation, u.status, u.last_field_lead_at,
             ($1::text IS NOT NULL AND EXISTS (
               SELECT 1 FROM employee_pincodes ep WHERE ep.user_id = u.id AND TRIM(ep.pincode) = $1
             )) AS m_pin,
+            EXISTS (
+              SELECT 1 FROM user_territories ut JOIN areas a ON a.id = ut.area_id
+              WHERE ut.user_id = u.id AND a.pincode = $1
+            ) AS cov_area,
+            ($2::uuid IS NOT NULL AND EXISTS (
+              SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id AND ut.area_id IS NULL AND ut.district_id = $2
+            )) AS cov_city,
+            ($3::uuid IS NOT NULL AND EXISTS (
+              SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id AND ut.district_id IS NULL AND ut.state_id = $3
+            )) AS cov_state,
             ($2::uuid IS NOT NULL AND (
               EXISTS (SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id AND ut.district_id = $2)
               OR EXISTS (
@@ -101,9 +129,16 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
 
   const candidates: FieldCandidate[] = result.rows.map((r) => {
     const match: FieldMatch = r.m_pin ? "pincode" : r.m_city ? "city" : r.m_state ? "state" : "other";
+    // A pincode typed in by hand (no saved location behind it) counts as
+    // covering that pincode itself.
+    const coverage = match !== "pincode" ? 0 : r.cov_area || (!r.cov_city && !r.cov_state) ? 0 : r.cov_city ? 1 : 2;
     const reason =
       match === "pincode"
-        ? `Covers pincode ${pincode}`
+        ? coverage === 0
+          ? `Covers pincode ${pincode}`
+          : coverage === 1
+            ? `Covers all of ${city}`
+            : `Covers all of ${state}`
         : match === "city"
           ? `Works in ${city}`
           : match === "state"
@@ -117,18 +152,22 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
       email: r.email,
       designation: r.designation,
       match,
+      coverage,
       reason,
       openLeads: r.open_leads,
       onLeave: r.status === "on_leave",
       recommended: false,
+      lastFieldLeadAt: r.last_field_lead_at ? r.last_field_lead_at.toISOString() : null,
     };
   });
 
   candidates.sort(
     (a, b) =>
       MATCH_RANK[a.match] - MATCH_RANK[b.match] ||
+      a.coverage - b.coverage ||
       Number(a.onLeave) - Number(b.onLeave) ||
       a.openLeads - b.openLeads ||
+      (a.lastFieldLeadAt ?? "").localeCompare(b.lastFieldLeadAt ?? "") ||
       a.name.localeCompare(b.name)
   );
   // The best available person; someone on leave only when nobody else is.
@@ -153,4 +192,22 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
 // "Covers pincode 560048 · 3 open leads".
 export function assignmentReason(c: FieldCandidate): string {
   return `${c.reason} · ${c.openLeads} open lead${c.openLeads === 1 ? "" : "s"}${c.onLeave ? " · on leave" : ""}`;
+}
+
+// The person a lead goes to without anyone choosing: the top-ranked one who
+// covers its pincode or works in its city and is available. Undefined = no
+// safe automatic choice - the lead waits for an admin/manager, with
+// waitingReason() saying why.
+export function pickAutomatically(candidates: FieldCandidate[]): FieldCandidate | undefined {
+  return candidates.find((c) => (c.match === "pincode" || c.match === "city") && !c.onLeave);
+}
+
+export function waitingReason(r: FieldRecommendations): string {
+  const near = r.candidates.filter((c) => c.match === "pincode" || c.match === "city");
+  const where = r.location.pincode && r.location.cityName
+    ? `pincode ${r.location.pincode} or ${r.location.cityName}`
+    : r.location.cityName ?? r.location.pincode ?? "this location";
+  if (r.candidates.length === 0) return "There are no active field people yet";
+  if (near.length > 0) return `Everyone who covers ${where} is on leave`;
+  return `No field person covers ${where}`;
 }

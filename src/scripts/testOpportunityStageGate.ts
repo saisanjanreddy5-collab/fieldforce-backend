@@ -2,7 +2,8 @@ import { pool } from "../config/db";
 import { deleteLeadsCompletely } from "./test-cleanup";
 import { createLead } from "../services/lead-service";
 import { convertLeadToOpportunity } from "../services/opportunity-service";
-import { escalateToSlc, logCallDisposition, qualifyLead, sendToField, startFlc } from "../services/lead-call-center-service";
+import { sendToFieldForTest } from "./test-field-send";
+import { escalateToSlc, logCallDisposition, qualifyLead, startFlc } from "../services/lead-call-center-service";
 import { ApiError } from "../utils/api-error";
 
 // Covers "Opportunity Creation Allowed for Leads in Call Center Stage 1" -
@@ -76,7 +77,7 @@ async function main(): Promise<void> {
     await escalateToSlc(leadSentToField.id, testadminId);
     await logCallDisposition(leadSentToField.id, { disposition: "Call Done And Interested" }, testadminId);
     await qualifyLead(leadSentToField.id, testadminId);
-    await sendToField(leadSentToField.id, testadminId, undefined);
+    await sendToFieldForTest(leadSentToField.id, testadminId);
     const opp = await convertLeadToOpportunity(leadSentToField.id, { name: "Stage Gate Test Opp" }, testadminId);
     assertTrue("Opportunity creation succeeds once the lead is genuinely with Field Sales", Boolean(opp.id));
 

@@ -74,6 +74,7 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
     overdueOnly?: boolean;
     highScoreOnly?: boolean;
     unassignedOnly?: boolean;
+    fieldQueueOnly?: boolean;
     duplicatesOnly?: boolean;
     createdFrom?: string;
     createdTo?: string;
@@ -99,6 +100,7 @@ export const exportLeads = asyncHandler(async (req: Request, res: Response) => {
     overdueOnly?: boolean;
     highScoreOnly?: boolean;
     unassignedOnly?: boolean;
+    fieldQueueOnly?: boolean;
     duplicatesOnly?: boolean;
     createdFrom?: string;
     createdTo?: string;
@@ -189,8 +191,8 @@ export const getFieldRecommendations = asyncHandler(async (req: Request, res: Re
 });
 
 export const sendToField = asyncHandler(async (req: Request, res: Response) => {
-  const lead = await leadCallCenterService.sendToField(String(req.params.id), req.user!.id, req.body.ownerId, req.ip);
-  sendSuccess(res, lead, "Sent to Field Sales");
+  const result = await leadCallCenterService.sendToField(String(req.params.id), req.user!.id, req.body.ownerId, req.ip);
+  sendSuccess(res, result, result.assignment.status === "assigned" ? "Sent to Field Sales" : "Waiting for a field person");
 });
 
 export const reassign = asyncHandler(async (req: Request, res: Response) => {

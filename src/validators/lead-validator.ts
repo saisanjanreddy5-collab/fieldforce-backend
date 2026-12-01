@@ -285,6 +285,8 @@ export const listLeadsQuerySchema = z.object({
   overdueOnly: queryBoolean,
   highScoreOnly: queryBoolean,
   unassignedOnly: queryBoolean,
+  // Waiting for an admin/manager to pick a field person.
+  fieldQueueOnly: queryBoolean,
   // Active leads whose mobile number another active lead also has.
   duplicatesOnly: queryBoolean,
   archived: queryBoolean,

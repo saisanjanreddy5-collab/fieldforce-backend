@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { pool } from "../config/db";
 import { createLead } from "../services/lead-service";
-import { escalateToSlc, qualifyLead, sendToField, logCallDisposition, startFlc } from "../services/lead-call-center-service";
+import { sendToFieldForTest } from "./test-field-send";
+import { escalateToSlc, qualifyLead, logCallDisposition, startFlc } from "../services/lead-call-center-service";
 import { createActivityForLead } from "../services/activity-service";
 import { getCallCenterPerformance, getFieldSalesPerformance } from "../services/report-service";
 import { BUSINESS_TIMEZONE } from "../utils/business-time";
@@ -90,7 +91,7 @@ async function main(): Promise<void> {
     // Escalation no longer hands the lead over, so cc2 qualifying it is what
     // separates the FLC person's escalation from the SLC person's qualification.
     await qualifyLead(leadA.id, cc2Id);
-    const afterSend = await sendToField(leadA.id, cc2Id, fieldUserId);
+    const afterSend = await sendToFieldForTest(leadA.id, cc2Id, fieldUserId);
     const fieldOwnerId = afterSend.ownerId!;
     assertEqual("Lead A went to the chosen field person", fieldOwnerId, fieldUserId);
     await createActivityForLead(leadA.id, { type: "site_visit", status: "completed" }, fieldOwnerId);
