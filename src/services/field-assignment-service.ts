@@ -39,6 +39,9 @@ export interface FieldCandidate {
   recommended: boolean;
   // When they last got a field lead (round-robin tie-break); null = never.
   lastFieldLeadAt: string | null;
+  // Where they work, in words - "Bengaluru Urban, Hoodi B.O +2 more" - so
+  // whoever picks by hand can see who is nearest. Null = no territory set.
+  territory: string | null;
 }
 
 export interface FieldRecommendations {
@@ -56,6 +59,16 @@ interface LeadPlace {
 }
 
 const MATCH_RANK: Record<FieldMatch, number> = { pincode: 0, city: 1, state: 2, other: 3 };
+
+// Their saved locations in words; someone with only pincodes typed in by
+// hand (from before locations existed) shows those instead.
+function territoryText(labels: string[], pincodes: string[]): string | null {
+  const list = labels.length > 0 ? labels : pincodes;
+  if (list.length === 0) return null;
+  const shown = list.slice(0, 2).join(", ");
+  const text = list.length > 2 ? `${shown} +${list.length - 2} more` : shown;
+  return labels.length > 0 ? text : `pincode${pincodes.length === 1 ? "" : "s"} ${text}`;
+}
 
 export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?: string | null } = {}): Promise<FieldRecommendations> {
   const pincode = lead.pincode?.trim() || null;
@@ -85,8 +98,20 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
     m_state: boolean;
     open_leads: number;
     last_field_lead_at: Date | null;
+    territory_labels: string[];
+    pincodes: string[];
   }>(
     `SELECT u.id, u.name, u.email, u.designation, u.status, u.last_field_lead_at,
+            ARRAY(
+              SELECT COALESCE(a.name, d.name, s.name)
+              FROM user_territories ut
+              JOIN states s ON s.id = ut.state_id
+              LEFT JOIN districts d ON d.id = ut.district_id
+              LEFT JOIN areas a ON a.id = ut.area_id
+              WHERE ut.user_id = u.id
+              ORDER BY (ut.area_id IS NULL), (ut.district_id IS NULL), COALESCE(a.name, d.name, s.name)
+            ) AS territory_labels,
+            ARRAY(SELECT DISTINCT TRIM(ep.pincode) FROM employee_pincodes ep WHERE ep.user_id = u.id ORDER BY 1) AS pincodes,
             ($1::text IS NOT NULL AND EXISTS (
               SELECT 1 FROM employee_pincodes ep WHERE ep.user_id = u.id AND TRIM(ep.pincode) = $1
             )) AS m_pin,
@@ -158,6 +183,7 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
       onLeave: r.status === "on_leave",
       recommended: false,
       lastFieldLeadAt: r.last_field_lead_at ? r.last_field_lead_at.toISOString() : null,
+      territory: territoryText(r.territory_labels, r.pincodes),
     };
   });
 
