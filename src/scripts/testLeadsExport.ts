@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { pool } from "../config/db";
 import { createLead, listLeadsForUser } from "../services/lead-service";
-import { escalateToSlc, qualifyLead, sendToField, logCallDisposition, startFlc } from "../services/lead-call-center-service";
+import { sendToFieldForTest } from "./test-field-send";
+import { escalateToSlc, qualifyLead, logCallDisposition, startFlc } from "../services/lead-call-center-service";
 import { getLeadsExportData, reconstructOwnerTrail } from "../services/lead-export-service";
 
 // Verifies the world-class Leads export end to end: a lead walked through
@@ -83,7 +84,7 @@ async function main(): Promise<void> {
     const slcOwnerName = await nameOf(slcOwnerId);
 
     await qualifyLead(lead.id, slcOwnerId);
-    const afterSend = await sendToField(lead.id, slcOwnerId, field.rows[0].id);
+    const afterSend = await sendToFieldForTest(lead.id, slcOwnerId, field.rows[0].id);
     const fieldOwnerId = afterSend.ownerId!;
     const fieldOwnerName = await nameOf(fieldOwnerId);
 

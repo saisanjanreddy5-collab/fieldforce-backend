@@ -115,6 +115,8 @@ interface LeadRow {
   // present (both getLeadById and listLeadsForUser select it), never
   // optional like the two below.
   in_owner_scope: boolean;
+  field_queue_since?: Date | null;
+  field_queue_reason?: string | null;
   has_overdue_activity?: boolean;
   next_activity_due_at?: string | null;
 }
@@ -227,6 +229,8 @@ export interface ListLeadsFilters {
   overdueOnly?: boolean;
   highScoreOnly?: boolean;
   unassignedOnly?: boolean;
+  // Sent to Field Sales, waiting for an admin/manager to pick a field person.
+  fieldQueueOnly?: boolean;
   // Active leads sharing a mobile number with another active lead.
   duplicatesOnly?: boolean;
   // When the lead actually came into the CRM (created_at) - plain calendar
@@ -342,6 +346,10 @@ function toPublicLead(row: LeadRow) {
     duplicateOfFullName: row.duplicate_of_full_name ?? undefined,
     duplicateOfLeadNumber: row.duplicate_of_lead_number ?? undefined,
     inOwnerScope: row.in_owner_scope,
+    // Sent to Field Sales but nobody covers its pincode or city - waiting
+    // for an admin/manager to pick a field person.
+    fieldQueueSince: row.field_queue_since ?? null,
+    fieldQueueReason: row.field_queue_reason ?? null,
     hasOverdueActivity: row.has_overdue_activity ?? undefined,
     nextActivityDueAt: row.next_activity_due_at ?? null,
   };
@@ -1262,6 +1270,9 @@ function buildLeadFilterConditions(
   if (filters.unassignedOnly) {
     conditions.push(`l.owner_id IS NULL`);
   }
+  if (filters.fieldQueueOnly) {
+    conditions.push(`l.field_queue_since IS NOT NULL`);
+  }
   if (filters.duplicatesOnly) {
     conditions.push(HAS_DUPLICATE_CONDITION);
   }
@@ -1446,6 +1457,7 @@ export async function getQuickFilterCounts(requestingUserId: string) {
     fofo: string;
     high_score: string;
     duplicates: string;
+    field_queue: string;
   }>(
     `${SUBTREE_CTE}
      SELECT
@@ -1457,7 +1469,8 @@ export async function getQuickFilterCounts(requestingUserId: string) {
        ) AS overdue,
        COUNT(*) FILTER (WHERE l.category = 'FOFO') AS fofo,
        COUNT(*) FILTER (WHERE l.lead_score >= $2) AS high_score,
-       COUNT(*) FILTER (WHERE ${HAS_DUPLICATE_CONDITION}) AS duplicates
+       COUNT(*) FILTER (WHERE ${HAS_DUPLICATE_CONDITION}) AS duplicates,
+       COUNT(*) FILTER (WHERE l.field_queue_since IS NOT NULL) AS field_queue
      FROM leads l
      WHERE l.is_deleted = false
        AND (
@@ -1479,6 +1492,7 @@ export async function getQuickFilterCounts(requestingUserId: string) {
     fofo: Number(row.fofo),
     highScore: Number(row.high_score),
     duplicates: Number(row.duplicates),
+    fieldQueue: Number(row.field_queue),
   };
 }
 
@@ -1713,6 +1727,16 @@ export async function updateLead(
     return getLeadById(leadId, requestingUserId);
   }
 
+  // Handed to a field person (by any path - Send to Field Sales, Reassign, or
+  // the edit form's owner field) = no longer waiting for one.
+  if (updates.ownerId) {
+    params.push(updates.ownerId);
+    const ownerIdx = params.length;
+    const toField = `EXISTS (SELECT 1 FROM users fu WHERE fu.id = $${ownerIdx} AND fu.role = 'agent')`;
+    setClauses.push(`field_queue_since = CASE WHEN ${toField} THEN NULL ELSE field_queue_since END`);
+    setClauses.push(`field_queue_reason = CASE WHEN ${toField} THEN NULL ELSE field_queue_reason END`);
+  }
+
   params.push(requestingUserId);
   setClauses.push(`updated_by = $${params.length}`);
   params.push(new Date());
@@ -1890,6 +1914,11 @@ export async function updateLead(
       }
     }
     if (ownerChanged && updates.ownerId !== undefined) {
+      // The field person who just got a lead goes to the back of the
+      // round-robin line (see field-assignment-service.ts).
+      if (updates.ownerId) {
+        await pool.query(`UPDATE users SET last_field_lead_at = now() WHERE id = $1 AND role = 'agent'`, [updates.ownerId]);
+      }
       if (!statusChanged) {
         await recordAuditEvent({
           entityType: "lead",

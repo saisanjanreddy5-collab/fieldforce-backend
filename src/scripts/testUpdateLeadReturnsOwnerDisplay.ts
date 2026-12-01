@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     assertEqual("qualifyLead: ownerName is populated (new owner = the qualifier)", afterQualify.ownerName, testadminName);
     assertTrue("qualifyLead: ownerRole is populated, not undefined", afterQualify.ownerRole !== undefined && afterQualify.ownerRole !== null);
 
-    const afterSend = await sendToField(lead.id, testadminId, undefined);
+    const afterSend = (await sendToField(lead.id, testadminId, undefined)).lead;
     assertTrue("sendToField: ownerId is a real id (not null)", Boolean(afterSend.ownerId));
     assertTrue("sendToField: ownerName is a real name, not undefined/null (the actual reported bug)", Boolean(afterSend.ownerName));
     assertEqual("sendToField: ownerRole is 'agent' (this is what the Send to Field Sales button's own disabled-check reads)", afterSend.ownerRole, "agent");
