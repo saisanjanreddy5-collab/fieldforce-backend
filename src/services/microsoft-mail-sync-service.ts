@@ -2,6 +2,7 @@ import { pool } from "../config/db";
 import { externalFetch } from "../utils/external-fetch";
 import { GRAPH_BASE_URL } from "../config/microsoft";
 import { getValidAccessToken, disconnect } from "./microsoft-service";
+import { announceDataChange } from "./notification-service";
 
 // Mirrors Meta/WhatsApp's own inbound story in this codebase: sending has
 // always worked because it only ever needed Mail.Send; nobody could see a
@@ -100,6 +101,8 @@ async function matchAndLogInboundReply(connectedUserId: string, message: GraphMe
       message.id,
     ]
   );
+  // The lead's open screens show the new email straight away.
+  void announceDataChange({ topic: "activities", leadId });
   return true;
 }
 

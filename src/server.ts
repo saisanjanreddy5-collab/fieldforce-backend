@@ -7,6 +7,7 @@ import { pool } from "./config/db";
 import { createTables } from "./models/model";
 import routes from "./routes/routes";
 import { errorHandler, notFoundHandler } from "./middleware/error-middleware";
+import { announceDataChanges } from "./middleware/live-change-middleware";
 import { startMailSyncScheduler } from "./services/microsoft-mail-sync-service";
 import { startActivityReminderScheduler } from "./services/activity-reminder-service";
 import { startNotificationCleanupScheduler, startNotificationListener } from "./services/notification-service";
@@ -71,6 +72,8 @@ async function start(): Promise<void> {
   // gzip every JSON response - a page of leads is ~36 KB raw, a few KB zipped.
   app.use(compression());
 
+  // Every successful change tells the open screens to refresh (live updates).
+  app.use("/api", announceDataChanges);
   app.use("/api", routes);
 
   app.use(notFoundHandler);

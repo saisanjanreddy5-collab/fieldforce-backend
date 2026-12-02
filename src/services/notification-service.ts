@@ -2,7 +2,7 @@ import { Client } from "pg";
 import { pool } from "../config/db";
 import { env } from "../config/env";
 import { ApiError } from "../utils/api-error";
-import { connectedUserIds, hasStream, publishToUser } from "./notification-stream-service";
+import { connectedUserIds, hasStream, publishToAll, publishToUser } from "./notification-stream-service";
 import { deleteStaleDevices, isPushConfigured, pushAlert, pushBadge } from "./push-service";
 import { NOTIFICATION_TYPES, type NotificationCategory, type NotificationType } from "./notification-catalog";
 import { resolveDelivery } from "./notification-preference-service";
@@ -109,12 +109,40 @@ async function unreadCounts(userIds: string[]): Promise<Map<string, number>> {
 // doesn't matter which process (or script, or job) created the alert.
 const CHANNEL = "ff_notifications";
 
-type Signal = { kind: "new"; items: { id: string; userId: string }[] } | { kind: "count"; userIds: string[] };
+type Signal =
+  | { kind: "new"; items: { id: string; userId: string }[] }
+  | { kind: "count"; userIds: string[] }
+  | { kind: "data"; change: DataChange };
+
+// "Something changed" for the open screens (live-change-middleware.ts): just
+// what kind of record and which one - never its data. Each screen showing
+// that kind of record reloads it through the normal APIs, which apply the
+// usual permission checks.
+export interface DataChange {
+  topic: string;
+  id?: string;
+  leadId?: string;
+  customerId?: string;
+  opportunityId?: string;
+  /** The browser tab that made the change - it already shows it. */
+  origin?: string;
+}
+
+/** Tells every open screen (all backend processes) that something changed. Never throws. */
+export async function announceDataChange(change: DataChange): Promise<void> {
+  try {
+    await pool.query("SELECT pg_notify($1, $2)", [CHANNEL, JSON.stringify({ kind: "data", change })]);
+  } catch (err) {
+    console.error("announceDataChange failed:", err);
+  }
+}
 
 // A NOTIFY payload must stay under 8000 bytes - big batches go in pieces.
 async function announce(signal: Signal): Promise<void> {
   const chunks: Signal[] = [];
-  if (signal.kind === "new") {
+  if (signal.kind === "data") {
+    chunks.push(signal);
+  } else if (signal.kind === "new") {
     for (let i = 0; i < signal.items.length; i += 80) chunks.push({ kind: "new", items: signal.items.slice(i, i + 80) });
   } else {
     for (let i = 0; i < signal.userIds.length; i += 150) chunks.push({ kind: "count", userIds: signal.userIds.slice(i, i + 150) });
@@ -159,6 +187,10 @@ async function pushBadges(userIds: string[]): Promise<void> {
 async function handleSignal(payload: string | undefined): Promise<void> {
   try {
     const signal = JSON.parse(payload ?? "") as Signal;
+    if (signal.kind === "data") {
+      publishToAll("data_changed", signal.change);
+      return;
+    }
     if (signal.kind === "new") {
       const ids = signal.items.filter((i) => hasStream(i.userId)).map((i) => i.id);
       if (ids.length === 0) return;
