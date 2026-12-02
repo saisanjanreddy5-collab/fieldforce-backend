@@ -21,6 +21,27 @@ import {
 } from "./field-assignment-service";
 import { recordAuditEvent } from "./audit-log-service";
 import { getEffectivePermissions } from "./permission-service";
+import { notify } from "./notification-service";
+
+// Everyone who can place a waiting lead: active, holds leads.reassign (by
+// role or a personal grant) and has this lead in their scope - chosen by
+// what they may do, not by role name.
+export async function peopleWhoCanAssign(leadId: string, exceptUserId: string): Promise<string[]> {
+  const candidates = await pool.query<{ id: string }>(
+    `SELECT u.id FROM users u
+     WHERE u.is_active = true AND u.id <> $1
+       AND (EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role = u.role AND rp.permission = 'leads.reassign')
+            OR EXISTS (SELECT 1 FROM user_permission_overrides o WHERE o.user_id = u.id AND o.permission = 'leads.reassign'
+                       AND o.grant_type = 'grant' AND o.cleared_at IS NULL AND (o.expires_at IS NULL OR o.expires_at > now())))`,
+    [exceptUserId]
+  );
+  const allowed: string[] = [];
+  for (const { id } of candidates.rows) {
+    const { permissions } = await getEffectivePermissions(id);
+    if (permissions.includes("leads.reassign") && (await isLeadInOwnerScope(leadId, id))) allowed.push(id);
+  }
+  return allowed;
+}
 
 const QUALIFIED_STAGE = "Qualified";
 const NEW_STAGE = "New";
@@ -403,6 +424,22 @@ export async function sendToField(
       actorId: requestingUserId,
       ipAddress,
     });
+    // Admins/managers who can place it are told straight away; the alert
+    // closes itself once someone gives it a field person.
+    try {
+      await notify({
+        type: "lead_waiting_for_field",
+        recipientIds: await peopleWhoCanAssign(leadId, requestingUserId),
+        title: `${name ?? "A lead"} is waiting for a field person`,
+        body: reason,
+        entityType: "lead",
+        entityId: leadId,
+        link: `/leads?leadId=${leadId}`,
+        actorId: requestingUserId,
+      });
+    } catch (err) {
+      console.error("Waiting-for-field alert failed:", err);
+    }
     const lead = await getLeadById(leadId, requestingUserId);
     const outcome: FieldAssignmentOutcome = { status: "waiting", reason };
     return { lead, assignment: outcome };

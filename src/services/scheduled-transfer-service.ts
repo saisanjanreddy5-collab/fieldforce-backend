@@ -1,6 +1,7 @@
 import { pool } from "../config/db";
 import { ApiError } from "../utils/api-error";
 import { SUBTREE_CTE } from "../utils/subtree";
+import { notifyLeadsBulkAssigned } from "./lead-notification-service";
 
 const TRANSFER_TYPES = ["territory", "bulk_reassign", "exit"] as const;
 export type TransferType = (typeof TRANSFER_TYPES)[number];
@@ -64,6 +65,8 @@ async function applyDueTransfers(): Promise<void> {
     // per row (not one around the whole loop) also means one bad row can't
     // block every other due transfer in the same batch from applying.
     const client = await pool.connect();
+    // Leads this transfer moved - their new owner is told once it commits.
+    let movedLeadCount = 0;
     try {
       await client.query("BEGIN");
       // Two people opening the page at the same moment must not both apply
@@ -82,6 +85,7 @@ async function applyDueTransfers(): Promise<void> {
           "UPDATE leads SET owner_id = $1, updated_at = now() WHERE owner_id = $2 AND is_deleted = false RETURNING id",
           [row.to_user_id, row.from_user_id]
         );
+        movedLeadCount = moved.rows.length;
         // Each moved lead's History shows the reassignment, by whoever
         // scheduled the transfer.
         await client.query(
@@ -123,6 +127,13 @@ async function applyDueTransfers(): Promise<void> {
       // marking the date as arrived, not moving anything automatically.
       await client.query("UPDATE scheduled_transfers SET status = 'completed', applied_at = now() WHERE id = $1", [row.id]);
       await client.query("COMMIT");
+      if (movedLeadCount > 0 && row.to_user_id) {
+        await notifyLeadsBulkAssigned({
+          countsByOwner: new Map([[row.to_user_id, movedLeadCount]]),
+          actorId: row.created_by,
+          how: "scheduled transfer",
+        });
+      }
     } catch (err) {
       await client.query("ROLLBACK");
       console.error(`applyDueTransfers: failed to apply scheduled_transfer ${row.id}`, err);

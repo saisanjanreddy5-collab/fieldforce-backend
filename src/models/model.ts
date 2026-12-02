@@ -1978,10 +1978,9 @@ Regards,', 'active', 4),
       ('call_center','pipeline_stages.view')
     ON CONFLICT (role, permission) DO NOTHING`,
 
-    // Tracks whether a scheduled call's email reminder has already gone out
-    // (call-reminder-service.ts) - null until sent, so the poller never
-    // double-sends the same reminder on its next pass. Not reused for
-    // anything else - a reminder genuinely is a one-time event per Activity.
+    // Tracks whether an activity's "starting soon" alert has already gone out
+    // (activity-reminder-service.ts) - null until sent, so the poller never
+    // sends the same reminder twice. A reminder is a one-time event per Activity.
     `ALTER TABLE activities ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ`,
 
     // The flat 'Call Center' stage above is now the first of three calling
@@ -2441,6 +2440,110 @@ Regards,', 'active', 4),
       `DELETE FROM user_permission_overrides
        WHERE split_part(permission, '.', 1) IN ('targets', 'incentive_plans', 'user_incentive_plans', 'commission_rules', 'user_commissions')`
     ),
+
+    // Alerts (notification-service.ts): one row per person per alert - the
+    // bell on the web and the same list in the mobile app. `type` is a key
+    // from NOTIFICATION_TYPES; entity_type/entity_id say which record it is
+    // about (the mobile app opens that screen); link is the web page.
+    // read_at NULL = unread. Rows older than 90 days are deleted by a job.
+    `CREATE TABLE IF NOT EXISTS notifications (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(60) NOT NULL,
+      category VARCHAR(30) NOT NULL,
+      priority VARCHAR(10) NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'high')),
+      title TEXT NOT NULL,
+      body TEXT,
+      entity_type VARCHAR(40),
+      entity_id UUID,
+      link TEXT,
+      actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      data JSONB NOT NULL DEFAULT '{}'::jsonb,
+      read_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id, created_at DESC, id DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id) WHERE read_at IS NULL`,
+    `CREATE INDEX IF NOT EXISTS idx_notifications_entity ON notifications(entity_id, type) WHERE read_at IS NULL`,
+    `CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at)`,
+
+    // Phones that receive push alerts (push-service.ts). The mobile app
+    // registers its Firebase token after login (and whenever Firebase gives
+    // it a new one) and removes it at logout. One token = one app install;
+    // if someone else logs in on that phone the token moves to them.
+    // Tokens Firebase reports as dead are deleted; phones not seen for 60
+    // days are removed by the cleanup job.
+    `CREATE TABLE IF NOT EXISTS user_devices (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token TEXT NOT NULL UNIQUE,
+      platform VARCHAR(10) NOT NULL CHECK (platform IN ('android', 'ios')),
+      app_version VARCHAR(40),
+      device_name VARCHAR(120),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_push_at TIMESTAMPTZ,
+      last_error TEXT,
+      failure_count INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_user_devices_user ON user_devices(user_id)`,
+
+    // Who gets which alert, on which channel (notification-preference-service.ts).
+    // in_app = the bell / alerts list (web and app); push = phone pop-up
+    // (only when in_app is on). Most specific wins: the company switch for
+    // the alert type (off, or required for everyone) > the person's own
+    // choice > their Level's default > on. Rows exist only where something
+    // was changed - everything else follows the next level up.
+    `CREATE TABLE IF NOT EXISTS notification_type_settings (
+      type VARCHAR(60) PRIMARY KEY,
+      enabled BOOLEAN NOT NULL DEFAULT true,
+      mandatory BOOLEAN NOT NULL DEFAULT false,
+      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`,
+    `CREATE TABLE IF NOT EXISTS level_notification_defaults (
+      level_id UUID NOT NULL REFERENCES levels(id) ON DELETE CASCADE,
+      type VARCHAR(60) NOT NULL,
+      in_app BOOLEAN NOT NULL,
+      push BOOLEAN NOT NULL,
+      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (level_id, type)
+    )`,
+    `CREATE TABLE IF NOT EXISTS user_notification_preferences (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(60) NOT NULL,
+      in_app BOOLEAN NOT NULL,
+      push BOOLEAN NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, type)
+    )`,
+    // Follow-up alerts already sent (alert-escalation-service.ts): "still
+    // waiting after 2 hours", "overdue", the morning summary. One row per
+    // record + kind + stage + the moment it is counted from (when the lead
+    // started waiting, the activity's due time, the day) - claimed before
+    // sending, so each goes out exactly once even with several processes.
+    `CREATE TABLE IF NOT EXISTS alert_reminders_sent (
+      entity_id UUID NOT NULL,
+      kind VARCHAR(40) NOT NULL,
+      stage SMALLINT NOT NULL,
+      reference_at TIMESTAMPTZ NOT NULL,
+      sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (entity_id, kind, stage, reference_at)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_alert_reminders_sent_at ON alert_reminders_sent(sent_at)`,
+    // Field matching compares pincodes exactly (so the pincode index is used).
+    // Pincodes typed in by hand long ago may carry spaces: keep one copy of
+    // each per person, then trim them.
+    once(
+      "employee_pincodes_dedupe_before_trim",
+      `DELETE FROM employee_pincodes a USING employee_pincodes b
+       WHERE a.user_id = b.user_id AND TRIM(a.pincode) = TRIM(b.pincode) AND a.id > b.id`
+    ),
+    once("employee_pincodes_trim", `UPDATE employee_pincodes SET pincode = TRIM(pincode) WHERE pincode <> TRIM(pincode)`),
+    // Settings -> Alert management (company switches, Level defaults).
+    `INSERT INTO role_permissions (role, permission) VALUES ('admin', 'notification_settings.manage')
+     ON CONFLICT (role, permission) DO NOTHING`,
   ];
 
   // One dedicated connection with the pool's per-query timeout lifted - an

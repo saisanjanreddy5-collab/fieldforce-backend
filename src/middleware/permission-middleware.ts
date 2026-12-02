@@ -44,3 +44,20 @@ export function requireAnyPermission(...permissions: string[]) {
 export function requirePermission(permission: string) {
   return requireAnyPermission(permission);
 }
+
+// For a person's own things that need no permission (their alerts): only
+// checks the account is still active - a deactivated one is turned away at
+// once, not when its access token runs out.
+export async function requireActiveAccount(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  const user = req.user as AuthenticatedUser | undefined;
+  if (!user) {
+    next(new ApiError(401, "Authentication required"));
+    return;
+  }
+  try {
+    const { isActive } = await getEffectivePermissions(user.id);
+    next(isActive ? undefined : new ApiError(401, "This account has been deactivated"));
+  } catch (err) {
+    next(err);
+  }
+}

@@ -8,7 +8,10 @@ import { createTables } from "./models/model";
 import routes from "./routes/routes";
 import { errorHandler, notFoundHandler } from "./middleware/error-middleware";
 import { startMailSyncScheduler } from "./services/microsoft-mail-sync-service";
-import { startCallReminderScheduler } from "./services/call-reminder-service";
+import { startActivityReminderScheduler } from "./services/activity-reminder-service";
+import { startNotificationCleanupScheduler, startNotificationListener } from "./services/notification-service";
+import { isPushConfigured } from "./services/push-service";
+import { startAlertEscalationScheduler } from "./services/alert-escalation-service";
 import { startHelpdeskSyncScheduler } from "./services/frappe-helpdesk-service";
 import { startScheduledTransferScheduler } from "./services/scheduled-transfer-service";
 
@@ -78,7 +81,14 @@ async function start(): Promise<void> {
   });
 
   startMailSyncScheduler();
-  startCallReminderScheduler();
+  startActivityReminderScheduler();
+  startNotificationCleanupScheduler();
+  // Follow-ups for stuck things + the 9 AM morning summary.
+  startAlertEscalationScheduler();
+  // Passes new alerts / read changes on to this process's open browser tabs.
+  void startNotificationListener();
+  // Says at boot whether phone push is on (and loads the Firebase key once).
+  isPushConfigured();
   // Keeps Frappe Helpdesk agents/customers in step with FieldForce.
   startHelpdeskSyncScheduler();
   startScheduledTransferScheduler();

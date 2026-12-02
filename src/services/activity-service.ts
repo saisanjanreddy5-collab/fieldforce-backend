@@ -5,6 +5,7 @@ import { BUSINESS_TIMEZONE } from "../utils/business-time";
 import { isLeadInOwnerScope, isLeadVisibleToUser } from "./lead-service";
 import { isOpportunityVisibleToUser } from "./opportunity-service";
 import { SUBTREE_CTE } from "../utils/subtree";
+import { notifyActivityAssigned, resolveActivityAlerts } from "./activity-notification-service";
 
 interface ActivityRow {
   id: string;
@@ -317,7 +318,10 @@ async function insertActivity(
     ]
   );
 
-  return toPublicActivity(result.rows[0]);
+  const created = toPublicActivity(result.rows[0]);
+  // Booked for someone else: they're told.
+  await notifyActivityAssigned(result.rows[0].id, requestingUserId);
+  return created;
   });
 }
 
@@ -486,6 +490,10 @@ export async function updateActivity(id: string, updates: ActivityInput, request
   const current = (await pool.query<ActivityRow>("SELECT * FROM activities WHERE id = $1", [id])).rows[0];
   if (!current) throw new ApiError(404, "Activity not found");
   const assigneeId = updates.assignedTo ?? current.assigned_to ?? requestingUserId;
+  // A new time or a new person = the 15-minute reminder goes out again.
+  const newTime = updates.dueDate !== undefined && new Date(updates.dueDate ?? 0).getTime() !== new Date(current.due_date ?? 0).getTime();
+  const newPerson = updates.assignedTo !== undefined && updates.assignedTo !== current.assigned_to;
+  if (newTime || newPerson) setClauses.unshift("reminder_sent_at = NULL");
   // Rescheduling or reassigning gets the same clash check as creating.
   const movesSlot = updates.dueDate !== undefined || updates.assignedTo !== undefined || updates.details !== undefined || updates.status !== undefined;
   return withAdvisoryLock(`activity-slots:${assigneeId}`, async () => {
@@ -505,7 +513,14 @@ export async function updateActivity(id: string, updates: ActivityInput, request
       `UPDATE activities SET ${setClauses.join(", ")} WHERE id = $${params.length} RETURNING *`,
       params
     );
-    return toPublicActivity(result.rows[0]);
+    const updated = result.rows[0];
+    // Done / cancelled, or moved: its old reminder and overdue alerts are no longer to-dos.
+    if (newTime || newPerson || (["completed", "cancelled"].includes(updated.status) && updated.status !== current.status)) {
+      await resolveActivityAlerts(id);
+    }
+    // Handed to someone else: they're told.
+    if (newPerson) await notifyActivityAssigned(id, requestingUserId);
+    return toPublicActivity(updated);
   });
 }
 
@@ -537,6 +552,7 @@ export async function deleteActivity(id: string, requestingUserId: string): Prom
   }
 
   await pool.query("UPDATE activities SET is_deleted = true WHERE id = $1 AND is_deleted = false", [id]);
+  await resolveActivityAlerts(id);
 }
 
 // Intentionally uses the broad view scope, not isActivityInOwnerScope.

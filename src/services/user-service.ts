@@ -96,6 +96,7 @@ interface UserRow {
   division_channel_id: string | null;
   customer_category_id: string | null;
   pincodes: string[] | null;
+  pincode_count?: number;
   territories: TerritoryDetail[] | null;
   is_active: boolean;
   created_at: string;
@@ -126,7 +127,10 @@ function toPublicUser(row: UserRow) {
     officeId: row.office_id,
     divisionChannelId: row.division_channel_id,
     customerCategoryId: row.customer_category_id,
+    // Only pincodes typed in by hand (people with no saved locations); how
+    // many they cover in total is pincodeCount.
     pincodes: row.pincodes ?? [],
+    pincodeCount: row.pincode_count ?? 0,
     // Each location with the names behind its ids (state/city/area/pincode).
     territories: row.territories ?? [],
     isActive: row.is_active,
@@ -138,9 +142,16 @@ function toPublicUser(row: UserRow) {
 // many-to-many table) - this aggregates them into the same row shape
 // toPublicUser expects, same LATERAL-join pattern level-service.ts's own
 // currentHeadcount uses for a different one-to-many rollup.
+// pincodes is only listed for someone with no saved locations (pincodes typed
+// in by hand - the person page shows those). Someone with locations can cover
+// thousands (a whole state); sending all of them for every person made the
+// People list ~1 MB. pincode_count is always there.
 const PINCODES_JOIN = `
   LEFT JOIN LATERAL (
-    SELECT array_agg(pincode ORDER BY pincode) AS pincodes FROM employee_pincodes WHERE user_id = u.id
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM user_territories t WHERE t.user_id = u.id) THEN NULL
+                ELSE array_agg(pincode ORDER BY pincode) END AS pincodes,
+           count(*)::int AS pincode_count
+    FROM employee_pincodes WHERE user_id = u.id
   ) ep ON true
 `;
 
@@ -172,7 +183,7 @@ export async function listUsers(requestingUserId: string, requestingRole: Role, 
     // disappear with no way back to re-enable it.
     const countResult = await pool.query<{ count: string }>("SELECT COUNT(*) FROM users");
     const result = await pool.query<UserRow>(
-      `SELECT u.*, ep.pincodes, st.sales_team_ids, terr.territories FROM users u ${PINCODES_JOIN} ${SALES_TEAMS_JOIN} ${TERRITORIES_JOIN} ORDER BY u.name ASC LIMIT $1 OFFSET $2`,
+      `SELECT u.*, ep.pincodes, ep.pincode_count, st.sales_team_ids, terr.territories FROM users u ${PINCODES_JOIN} ${SALES_TEAMS_JOIN} ${TERRITORIES_JOIN} ORDER BY u.name ASC LIMIT $1 OFFSET $2`,
       [limit, offset]
     );
     return { users: result.rows.map(toPublicUser), total: Number(countResult.rows[0].count) };
@@ -188,7 +199,7 @@ export async function listUsers(requestingUserId: string, requestingRole: Role, 
 
   const result = await pool.query<UserRow>(
     `${SUBTREE_CTE}
-     SELECT u.*, ep.pincodes, st.sales_team_ids, terr.territories FROM users u
+     SELECT u.*, ep.pincodes, ep.pincode_count, st.sales_team_ids, terr.territories FROM users u
      INNER JOIN subtree s ON u.id = s.id
      ${PINCODES_JOIN}
      ${SALES_TEAMS_JOIN}
@@ -441,7 +452,7 @@ export async function updateUser(id: string, updates: UpdateUserInput, changedBy
 
     if (setClauses.length === 0) {
       const existing = await client.query<UserRow>(
-        `SELECT u.*, ep.pincodes, st.sales_team_ids, terr.territories FROM users u ${PINCODES_JOIN} ${SALES_TEAMS_JOIN} ${TERRITORIES_JOIN} WHERE u.id = $1`,
+        `SELECT u.*, ep.pincodes, ep.pincode_count, st.sales_team_ids, terr.territories FROM users u ${PINCODES_JOIN} ${SALES_TEAMS_JOIN} ${TERRITORIES_JOIN} WHERE u.id = $1`,
         [id]
       );
       if (existing.rows.length === 0) {
@@ -489,7 +500,7 @@ export async function updateUser(id: string, updates: UpdateUserInput, changedBy
   clearPermissionCache();
 
   const final = await pool.query<UserRow>(
-    `SELECT u.*, ep.pincodes, st.sales_team_ids, terr.territories FROM users u ${PINCODES_JOIN} ${SALES_TEAMS_JOIN} ${TERRITORIES_JOIN} WHERE u.id = $1`,
+    `SELECT u.*, ep.pincodes, ep.pincode_count, st.sales_team_ids, terr.territories FROM users u ${PINCODES_JOIN} ${SALES_TEAMS_JOIN} ${TERRITORIES_JOIN} WHERE u.id = $1`,
     [id]
   );
   // Level/role, name or active-state changes move their Helpdesk access too
