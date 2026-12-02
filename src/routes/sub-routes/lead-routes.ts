@@ -18,6 +18,7 @@ import {
   listLeadsQuerySchema,
   shareLeadSchema,
   updateLeadSchema,
+  updateLeadLocationSchema,
 } from "../../validators/lead-validator";
 import { logCallDispositionSchema, reassignLeadSchema, sendToFieldSchema } from "../../validators/call-qualification-validator";
 import { convertLeadSchema } from "../../validators/opportunity-validator";
@@ -91,6 +92,16 @@ router.get("/export", requirePermission("leads.export"), validateQuery(listLeads
 // underneath.
 router.get("/:id", requireAnyPermission("leads.view", "leads.queue_view"), leadController.getById);
 router.patch("/:id", requirePermission("leads.update"), validateBody(updateLeadSchema), leadController.update);
+// The location box Mark Qualified / Send to Field Sales open: adding the
+// location is part of qualifying a lead, so whoever may qualify it or send it
+// to Field Sales may save it - even without full "edit lead" rights. Only
+// pincode / city / area / state can change here.
+router.patch(
+  "/:id/location",
+  requireAnyPermission("leads.update", "leads.qualify", "leads.send_to_field"),
+  validateBody(updateLeadLocationSchema),
+  leadController.updateLocation
+);
 router.delete("/:id", requirePermission("leads.delete"), leadController.remove);
 router.patch("/:id/restore", requirePermission("leads.delete"), leadController.restore);
 

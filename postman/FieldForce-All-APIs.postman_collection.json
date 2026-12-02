@@ -3077,6 +3077,40 @@
               }
             }
           ]
+        },
+        {
+          "name": "Save Lead Location",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/leads/{{leadId}}/location",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "leads",
+                "{{leadId}}",
+                "location"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pincode\": \"560048\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "**Access:** logged in + any of `leads.update`, `leads.qualify`, `leads.send_to_field` (and the lead in your scope).\n\nOnly the lead's location - the \"Add the lead's location\" box that Mark Qualified / Send to Field Sales open, so a call center person can add it while qualifying a lead even without full edit rights (2026-12-02). Body: any of `pincode` (6 digits - the area, city and state are filled from it), `stateId`, `districtId` (city), `areaId`. Anything else sent is ignored. Response: the updated lead."
+          },
+          "response": []
         }
       ]
     },
