@@ -2,6 +2,7 @@ import { pool } from "../config/db";
 import { ApiError } from "../utils/api-error";
 import { SUBTREE_CTE } from "../utils/subtree";
 import { notifyLeadsBulkAssigned } from "./lead-notification-service";
+import { announceDataChange } from "./notification-service";
 
 const TRANSFER_TYPES = ["territory", "bulk_reassign", "exit"] as const;
 export type TransferType = (typeof TRANSFER_TYPES)[number];
@@ -127,6 +128,8 @@ async function applyDueTransfers(): Promise<void> {
       // marking the date as arrived, not moving anything automatically.
       await client.query("UPDATE scheduled_transfers SET status = 'completed', applied_at = now() WHERE id = $1", [row.id]);
       await client.query("COMMIT");
+      // Open screens (both people's lead lists) refresh.
+      if (movedLeadCount > 0) void announceDataChange({ topic: "leads" });
       if (movedLeadCount > 0 && row.to_user_id) {
         await notifyLeadsBulkAssigned({
           countsByOwner: new Map([[row.to_user_id, movedLeadCount]]),

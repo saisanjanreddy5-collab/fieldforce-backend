@@ -1121,7 +1121,7 @@
                 "stream"
               ]
             },
-            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\n**Used by the web app only - the mobile app does not need this** (it gets phone push alerts instead).\n\nServer-Sent Events (`text/event-stream`) that stays open: first `ready` {unreadCount}, then `notification` {notification, unreadCount} for each new alert and `unread_count` {unreadCount} when alerts are read elsewhere. The server closes it when the access token expires; reconnect with a fresh token. Postman can't display a never-ending response nicely."
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\n**Used by the web app only - the mobile app does not need this** (it gets phone push alerts instead).\n\nServer-Sent Events (`text/event-stream`) that stays open: first `ready` {unreadCount}, then `notification` {notification, unreadCount} for each new alert and `unread_count` {unreadCount} when alerts are read elsewhere. Also `data_changed` {topic, id?, leadId?, customerId?, opportunityId?} whenever anyone changes something (topic = the API area: leads, activities, opportunities, quotes, customers, leave, expenses, users, whatsapp, calls, ...) - the web app reloads the screens showing it; no record data is sent, only what changed. The server closes it when the access token expires; reconnect with a fresh token. Postman can't display a never-ending response nicely."
           },
           "response": []
         }

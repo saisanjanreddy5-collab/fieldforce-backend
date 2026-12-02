@@ -72,6 +72,13 @@ export function publishToUser(userId: string, event: string, data: unknown): voi
   for (const res of set) write(res, chunk);
 }
 
+/** Sends one event to every open tab of everyone on this process. */
+export function publishToAll(event: string, data: unknown): void {
+  if (streams.size === 0) return;
+  const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const set of streams.values()) for (const res of set) write(res, chunk);
+}
+
 /** Starts an event stream on this response (headers + first message). */
 export function openEventStream(res: Response): void {
   res.status(200);
