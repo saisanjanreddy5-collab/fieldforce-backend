@@ -4,3 +4,7 @@ dist/
 *.log
 .DS_Store
 uploads/
+
+# Firebase service-account keys (phone push) - never commit
+*firebase-adminsdk*.json
+secrets/

@@ -5,6 +5,7 @@ import { createCustomerFromLead } from "./customer-service";
 import { queueCustomerHelpdeskSync, queueCustomerHelpdeskSyncForLead } from "./frappe-helpdesk-service";
 import { recordAuditEvent, listAuditLogForEntity } from "./audit-log-service";
 import { SUBTREE_CTE } from "../utils/subtree";
+import { notifyDealClosed } from "./lead-notification-service";
 
 // Still Call Center's own floor (New/FLC/SLC) - matches
 // lead-call-center-service.ts's own isCallCenterTierStage, duplicated here
@@ -312,6 +313,10 @@ export async function convertLeadToOpportunity(leadId: string, input: Opportunit
     // Created straight into Won: the customer has taken the outlet - give
     // them their support portal (background, never blocks the save).
     if (result.rows[0].stage === "won") queueCustomerHelpdeskSyncForLead(leadId, true);
+    // Created already won or lost: the owner's manager hears about it.
+    if (result.rows[0].stage === "won" || result.rows[0].stage === "lost") {
+      await notifyDealClosed(result.rows[0].id, result.rows[0].stage, requestingUserId);
+    }
 
     return toPublicOpportunity(result.rows[0]);
   } catch (err) {
@@ -539,6 +544,10 @@ export async function updateOpportunity(id: string, updates: OpportunityInput, r
     // and their invite. Moving away from Won takes the access back.
     if (updates.stage === "won" || before.stage === "won") {
       queueCustomerHelpdeskSyncForLead(result.rows[0].lead_id, updates.stage === "won");
+    }
+    // Won or lost: the owner (if someone else marked it) and their manager are told.
+    if (updates.stage === "won" || updates.stage === "lost") {
+      await notifyDealClosed(id, updates.stage, requestingUserId);
     }
   }
 

@@ -62,12 +62,15 @@ const MATCH_RANK: Record<FieldMatch, number> = { pincode: 0, city: 1, state: 2, 
 
 // Their saved locations in words; someone with only pincodes typed in by
 // hand (from before locations existed) shows those instead.
-function territoryText(labels: string[], pincodes: string[]): string | null {
-  const list = labels.length > 0 ? labels : pincodes;
-  if (list.length === 0) return null;
+// (Only the first two pincodes + how many there are come from the database -
+// someone covering a whole state has thousands.)
+function territoryText(labels: string[], firstPincodes: string[], pincodeCount: number): string | null {
+  const list = labels.length > 0 ? labels : firstPincodes;
+  const total = labels.length > 0 ? labels.length : pincodeCount;
+  if (total === 0) return null;
   const shown = list.slice(0, 2).join(", ");
-  const text = list.length > 2 ? `${shown} +${list.length - 2} more` : shown;
-  return labels.length > 0 ? text : `pincode${pincodes.length === 1 ? "" : "s"} ${text}`;
+  const text = total > 2 ? `${shown} +${total - 2} more` : shown;
+  return labels.length > 0 ? text : `pincode${total === 1 ? "" : "s"} ${text}`;
 }
 
 export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?: string | null } = {}): Promise<FieldRecommendations> {
@@ -100,8 +103,25 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
     last_field_lead_at: Date | null;
     territory_labels: string[];
     pincodes: string[];
+    pincode_count: number;
   }>(
-    `SELECT u.id, u.name, u.email, u.designation, u.status, u.last_field_lead_at,
+    // Who works anywhere in the lead's city / state is worked out ONCE (from
+    // the city's / state's pincodes via the pincode index), not person by
+    // person - someone covering a whole state has thousands of pincodes, and
+    // checking each against the city took ~0.5 s with 100 field people.
+    `WITH city_pins AS (
+       SELECT DISTINCT pincode FROM areas WHERE $2::uuid IS NOT NULL AND district_id = $2 AND pincode IS NOT NULL
+     ), state_pins AS (
+       SELECT DISTINCT a.pincode FROM areas a JOIN districts d ON d.id = a.district_id
+       WHERE $3::uuid IS NOT NULL AND d.state_id = $3 AND a.pincode IS NOT NULL
+     ), city_people AS (
+       SELECT user_id FROM user_territories WHERE district_id = $2
+       UNION SELECT ep.user_id FROM employee_pincodes ep JOIN city_pins cp ON cp.pincode = ep.pincode
+     ), state_people AS (
+       SELECT user_id FROM user_territories WHERE state_id = $3
+       UNION SELECT ep.user_id FROM employee_pincodes ep JOIN state_pins sp ON sp.pincode = ep.pincode
+     )
+     SELECT u.id, u.name, u.email, u.designation, u.status, u.last_field_lead_at,
             ARRAY(
               SELECT COALESCE(a.name, d.name, s.name)
               FROM user_territories ut
@@ -111,9 +131,14 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
               WHERE ut.user_id = u.id
               ORDER BY (ut.area_id IS NULL), (ut.district_id IS NULL), COALESCE(a.name, d.name, s.name)
             ) AS territory_labels,
-            ARRAY(SELECT DISTINCT TRIM(ep.pincode) FROM employee_pincodes ep WHERE ep.user_id = u.id ORDER BY 1) AS pincodes,
+            -- Typed-in pincodes are only shown for someone with no saved
+            -- locations: the first two and how many.
+            CASE WHEN EXISTS (SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id) THEN '{}'::text[]
+                 ELSE ARRAY(SELECT ep.pincode FROM employee_pincodes ep WHERE ep.user_id = u.id ORDER BY 1 LIMIT 2) END AS pincodes,
+            CASE WHEN EXISTS (SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id) THEN 0
+                 ELSE (SELECT count(*) FROM employee_pincodes ep WHERE ep.user_id = u.id)::int END AS pincode_count,
             ($1::text IS NOT NULL AND EXISTS (
-              SELECT 1 FROM employee_pincodes ep WHERE ep.user_id = u.id AND TRIM(ep.pincode) = $1
+              SELECT 1 FROM employee_pincodes ep WHERE ep.user_id = u.id AND ep.pincode = $1
             )) AS m_pin,
             EXISTS (
               SELECT 1 FROM user_territories ut JOIN areas a ON a.id = ut.area_id
@@ -125,22 +150,8 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
             ($3::uuid IS NOT NULL AND EXISTS (
               SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id AND ut.district_id IS NULL AND ut.state_id = $3
             )) AS cov_state,
-            ($2::uuid IS NOT NULL AND (
-              EXISTS (SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id AND ut.district_id = $2)
-              OR EXISTS (
-                SELECT 1 FROM employee_pincodes ep JOIN areas a ON a.pincode = TRIM(ep.pincode)
-                WHERE ep.user_id = u.id AND a.district_id = $2
-              )
-            )) AS m_city,
-            ($3::uuid IS NOT NULL AND (
-              EXISTS (SELECT 1 FROM user_territories ut WHERE ut.user_id = u.id AND ut.state_id = $3)
-              OR EXISTS (
-                SELECT 1 FROM employee_pincodes ep
-                JOIN areas a ON a.pincode = TRIM(ep.pincode)
-                JOIN districts d ON d.id = a.district_id
-                WHERE ep.user_id = u.id AND d.state_id = $3
-              )
-            )) AS m_state,
+            ($2::uuid IS NOT NULL AND u.id IN (SELECT user_id FROM city_people)) AS m_city,
+            ($3::uuid IS NOT NULL AND u.id IN (SELECT user_id FROM state_people)) AS m_state,
             (SELECT count(*) FROM leads l
              WHERE l.owner_id = u.id AND l.is_deleted = false AND l.status NOT IN ('Converted', 'Closed Lost'))::int AS open_leads
      FROM users u
@@ -183,7 +194,7 @@ export async function rankFieldPeople(lead: LeadPlace, options: { excludeUserId?
       onLeave: r.status === "on_leave",
       recommended: false,
       lastFieldLeadAt: r.last_field_lead_at ? r.last_field_lead_at.toISOString() : null,
-      territory: territoryText(r.territory_labels, r.pincodes),
+      territory: territoryText(r.territory_labels, r.pincodes, r.pincode_count),
     };
   });
 

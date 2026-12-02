@@ -4,6 +4,7 @@ import { ApiError } from "../utils/api-error";
 import { recordAuditEvent } from "./audit-log-service";
 import { Role, ROLES } from "../utils/roles";
 import { SUBTREE_CTE } from "../utils/subtree";
+import { notifyLeaveCancelled, notifyLeaveDecided, notifyLeaveSubmitted } from "./approval-notification-service";
 
 const LEAVE_TYPE_KEYS = ["casual", "sick", "earned", "comp_off"] as const;
 export type LeaveTypeKey = (typeof LEAVE_TYPE_KEYS)[number];
@@ -159,6 +160,11 @@ export interface UpdateLeaveTypeInput {
 // policy change here takes effect immediately for every future request
 // without needing a code change or redeploy.
 export async function updateLeaveType(key: LeaveTypeKey, updates: UpdateLeaveTypeInput) {
+  // The key comes straight from the URL - an unknown one is "not found", not
+  // a server error.
+  if (!(LEAVE_TYPE_KEYS as readonly string[]).includes(key)) {
+    throw new ApiError(404, "Leave type not found");
+  }
   const fieldMap: Record<string, unknown> = {
     annual_days: updates.annualDays,
     accrual_per_month: updates.accrualPerMonth,
@@ -492,8 +498,11 @@ async function getRequestById(id: string): Promise<LeaveRequestRow> {
 // One person's requests take turns: the overlap and balance checks below
 // read existing requests, so two submitted at the same moment could both
 // pass and double-book the same days or overdraw the balance.
-export function createLeaveRequest(userId: string, input: CreateLeaveRequestInput) {
-  return withAdvisoryLock(`leave-request:${userId}`, () => createLeaveRequestNow(userId, input));
+export async function createLeaveRequest(userId: string, input: CreateLeaveRequestInput) {
+  const request = await withAdvisoryLock(`leave-request:${userId}`, () => createLeaveRequestNow(userId, input));
+  // The approver is told it's waiting for them (after the lock is released).
+  await notifyLeaveSubmitted(request);
+  return request;
 }
 
 async function createLeaveRequestNow(userId: string, input: CreateLeaveRequestInput) {
@@ -680,7 +689,10 @@ export async function decideLeaveRequest(requestId: string, deciderId: string, d
     ipAddress,
   });
 
-  return toPublicLeaveRequest(await getRequestById(requestId));
+  const updated = toPublicLeaveRequest(await getRequestById(requestId));
+  // The requester hears the outcome, or the second approver that it's their turn.
+  await notifyLeaveDecided(updated, deciderId);
+  return updated;
 }
 
 export async function cancelLeaveRequest(requestId: string, userId: string) {
@@ -698,6 +710,7 @@ export async function cancelLeaveRequest(requestId: string, userId: string) {
   if (cancelled.rowCount === 0) {
     throw new ApiError(409, "Only a pending request can be cancelled");
   }
+  await notifyLeaveCancelled(requestId);
   return toPublicLeaveRequest(await getRequestById(requestId));
 }
 

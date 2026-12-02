@@ -56,6 +56,9 @@ export async function deleteLeadsCompletely(leadIds: string[]): Promise<void> {
     );
     const allIds = [...ids, ...related.rows.map((r) => r.id)];
     await client.query("DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])", [allIds]);
+    // Alerts about these leads (or their activities / deals) - they point at
+    // records that are about to be gone.
+    await client.query("DELETE FROM notifications WHERE entity_id = ANY($1::uuid[])", [allIds]);
     // customers.lead_id is ON DELETE RESTRICT, so customers go first (their
     // contacts/addresses/invoices/payments/... cascade from there). Every
     // other lead child (opportunities -> activities/quotes, consents,

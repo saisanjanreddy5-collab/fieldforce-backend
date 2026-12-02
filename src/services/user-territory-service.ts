@@ -109,10 +109,14 @@ export async function listUserTerritories(userId: string | undefined, requesterI
     params.push(userId);
     where = `u.id = $${params.length}`;
   }
-  const result = await pool.query<{ user_id: string; user_name: string; territories: TerritoryDetail[] | null; pincodes: string[] | null }>(
+  // The full pincode list only when asking about one person - everyone's
+  // together ran to ~1 MB (a whole-state location is thousands of pincodes).
+  const withPincodes = Boolean(userId);
+  const result = await pool.query<{ user_id: string; user_name: string; territories: TerritoryDetail[] | null; pincodes: string[] | null; pincode_count: number }>(
     `${scope}
      SELECT u.id AS user_id, u.name AS user_name, terr.territories,
-            (SELECT array_agg(pincode ORDER BY pincode) FROM employee_pincodes WHERE user_id = u.id) AS pincodes
+            ${withPincodes ? "(SELECT array_agg(pincode ORDER BY pincode) FROM employee_pincodes WHERE user_id = u.id)" : "NULL::text[]"} AS pincodes,
+            (SELECT count(*) FROM employee_pincodes WHERE user_id = u.id)::int AS pincode_count
      FROM users u
      ${requesterId ? "INNER JOIN subtree st ON st.id = u.id" : ""}
      ${TERRITORIES_JOIN}
@@ -120,5 +124,12 @@ export async function listUserTerritories(userId: string | undefined, requesterI
      ORDER BY u.name ASC`,
     params
   );
-  return result.rows.map((r) => ({ userId: r.user_id, userName: r.user_name, territories: r.territories ?? [], pincodes: r.pincodes ?? [] }));
+  return result.rows.map((r) => ({
+    userId: r.user_id,
+    userName: r.user_name,
+    territories: r.territories ?? [],
+    // Every pincode only with ?userId=; always the count.
+    pincodes: r.pincodes ?? [],
+    pincodeCount: r.pincode_count,
+  }));
 }

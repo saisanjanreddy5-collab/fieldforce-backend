@@ -9,6 +9,8 @@ import * as whatsappService from "./whatsapp-service";
 import { SUBTREE_CTE } from "../utils/subtree";
 import { cleanImportedMobile, last10Digits } from "../utils/phone";
 import { describeLeadLocation, hasLocationInput, resolveLeadLocation, type LeadLocationInput } from "./lead-location-service";
+import { notifyLeadShared, notifyLeadsBulkAssigned, notifyNewLeadOwner, notifyOwnerChange } from "./lead-notification-service";
+import { resolveAllNotificationsFor } from "./notification-service";
 
 interface LeadRow {
   id: string;
@@ -746,6 +748,9 @@ export interface CreateLeadOptions {
   // function serves (manual form, Call Center's own queue lead, QR capture,
   // website capture), which all leave this unset and get the real send.
   skipWelcomeMessage?: boolean;
+  // Set only by bulkImportLeads - it sends one "N new leads" alert per owner
+  // at the end instead of one alert per row.
+  skipAssignmentAlert?: boolean;
   // When the mobile number already belongs to an active lead:
   // "block" (default) - 409, pointing at the existing lead (manual form, Call
   //   Center "Add lead", bulk import - which reports the row as skipped).
@@ -823,6 +828,19 @@ export async function createLead(
       .sendWelcomeMessageForLead(leadId, saved.phone, saved.full_name, creatorId)
       .then((sent) => (sent ? pool.query("UPDATE leads SET welcome_message_sent = true WHERE id = $1", [leadId]) : undefined))
       .catch((err) => console.error(`Welcome message bookkeeping failed for lead ${leadId}:`, err));
+  }
+
+  // Tells the owner a new lead is theirs - unless they typed it in themselves.
+  // A website/QR enquiry always alerts: nobody typed it in.
+  const fromPublicForm = saved.capture_channel === "website" || saved.capture_channel === "qr";
+  if (!options?.skipAssignmentAlert && saved.owner_id && (saved.owner_id !== creatorId || fromPublicForm)) {
+    await notifyNewLeadOwner({
+      leadId: saved.id,
+      leadName: saved.full_name,
+      ownerId: saved.owner_id,
+      creatorId,
+      captureChannel: saved.capture_channel,
+    });
   }
 
   return toPublicLead(saved);
@@ -1018,6 +1036,8 @@ export async function bulkImportLeads(rows: Record<string, unknown>[], creatorId
 
   const result: BulkImportResult = { created: 0, skipped: [], errors: [] };
   const seenPhones = new Set<string>();
+  // How many new leads each person got - one alert each at the end.
+  const countsByOwner = new Map<string, number>();
 
   for (let i = 0; i < rows.length; i++) {
     const rowNumber = i + 2; // +1 for 1-indexing, +1 for the header row the frontend stripped off
@@ -1061,13 +1081,16 @@ export async function bulkImportLeads(rows: Record<string, unknown>[], creatorId
       // Store the clean 10-digit form whenever one can be read, so these
       // leads match the format the Edit form requires instead of blocking
       // every later edit until someone retypes the number.
-      await createLead(
+      const created = await createLead(
         { ...row, phone: cleanImportedMobile(row.phone), altPhone: cleanImportedMobile(row.altPhone), ownerId: assignedOwnerId ?? undefined },
         creatorId,
         undefined,
-        { requiresQualification: true, skipWelcomeMessage: true, createdVia: "bulk import" }
+        { requiresQualification: true, skipWelcomeMessage: true, skipAssignmentAlert: true, createdVia: "bulk import" }
       );
       result.created++;
+      if (created.ownerId && created.ownerId !== creatorId) {
+        countsByOwner.set(created.ownerId, (countsByOwner.get(created.ownerId) ?? 0) + 1);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.statusCode === 409) {
         result.skipped.push({ row: rowNumber, reason: err.message });
@@ -1077,6 +1100,7 @@ export async function bulkImportLeads(rows: Record<string, unknown>[], creatorId
     }
   }
 
+  await notifyLeadsBulkAssigned({ countsByOwner, actorId: creatorId, how: "from a bulk import" });
   return result;
 }
 
@@ -1939,6 +1963,20 @@ export async function updateLead(
       // of whether statusChanged too - ownership syncing isn't tied to the
       // audit-entry combining above.
       await syncCustomerOwnerFromLead(leadId, updates.ownerId);
+
+      // Alerts: the new owner ("New lead: ..."), the previous owner when
+      // someone else moved it, and the managers' "waiting" alert is closed.
+      await notifyOwnerChange({
+        leadId,
+        leadName: after.full_name,
+        cityName: after.city_name ?? null,
+        oldOwnerId: before.owner_id,
+        newOwnerId: updates.ownerId,
+        newOwnerName,
+        newStatus: statusChanged ? after.status : null,
+        actorId: requestingUserId,
+        reason: options?.ownerChangeSummary,
+      });
     }
 
     // Generic field-level history - one entry per plain field that actually
@@ -2020,6 +2058,8 @@ export async function deleteLead(leadId: string, requestingUserId: string, ipAdd
       ipAddress,
     });
   }
+  // An archived lead is nobody's to-do any more (e.g. "waiting for a field person").
+  await resolveAllNotificationsFor(leadId);
 }
 
 // Mirrors deleteLead's own owner-scope check, but against archived leads
@@ -2100,6 +2140,7 @@ export async function shareLead(leadId: string, targetUserId: string, sharedByUs
     actorId: sharedByUserId,
     ipAddress,
   });
+  await notifyLeadShared(leadId, leadLabel, targetUserId, sharedByUserId);
 }
 
 export async function unshareLead(leadId: string, targetUserId: string, requestingUserId: string, ipAddress?: string | null): Promise<void> {

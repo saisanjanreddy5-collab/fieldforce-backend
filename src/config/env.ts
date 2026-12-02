@@ -93,6 +93,12 @@ const envSchema = z.object({
   SSO_FRAPPE_CLIENT_SECRET: z.string().optional(),
   SSO_FRAPPE_REDIRECT_URI: z.string().optional(),
   SSO_TOKEN_SECRET: z.string().optional(),
+  // Phone push alerts (Firebase Cloud Messaging, push-service.ts): the full
+  // path to the Firebase service-account key file (Firebase console ->
+  // Project settings -> Service accounts -> Generate new private key). Keep
+  // the file outside the code folder or git-ignored. Unset = no phone push;
+  // everything else (web bell, alerts list) works the same.
+  FIREBASE_SERVICE_ACCOUNT_FILE: z.string().optional(),
 });
 
 // Settings whose built-in default only makes sense on a developer's own

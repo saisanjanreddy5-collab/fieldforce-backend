@@ -51,6 +51,8 @@ import salesOrderRoutes from "./sub-routes/sales-order-routes";
 import invoiceRoutes from "./sub-routes/invoice-routes";
 import paymentRoutes from "./sub-routes/payment-routes";
 import ssoRoutes from "./sub-routes/sso-routes";
+import notificationRoutes from "./sub-routes/notification-routes";
+import notificationSettingsRoutes from "./sub-routes/notification-settings-routes";
 
 const router = Router();
 
@@ -106,6 +108,8 @@ router.use("/customer-addresses", customerAddressRoutes);
 router.use("/sales-orders", salesOrderRoutes);
 router.use("/invoices", invoiceRoutes);
 router.use("/payments", paymentRoutes);
+router.use("/notifications", notificationRoutes);
+router.use("/notification-settings", notificationSettingsRoutes);
 
 router.get("/health", (_req, res) => {
   res.json({ success: true, message: "FieldForce API is running" });

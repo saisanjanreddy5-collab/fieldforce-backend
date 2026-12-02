@@ -7,6 +7,7 @@ import { ApiError } from "../utils/api-error";
 import { recordAuditEvent } from "./audit-log-service";
 import { ROLES } from "../utils/roles";
 import { SUBTREE_CTE } from "../utils/subtree";
+import { notifyExpenseDecided, notifyExpensePaid, notifyExpenseSubmitted } from "./approval-notification-service";
 
 const EXPENSE_TYPE_KEYS = [
   "travel",
@@ -459,7 +460,9 @@ export async function createExpenseClaim(userId: string, input: CreateExpenseCla
       autoApprove ? new Date() : null,
     ]
   );
-  return toPublicExpenseClaim(await getClaimById(result.rows[0].id));
+  const claim = toPublicExpenseClaim(await getClaimById(result.rows[0].id));
+  await notifyExpenseSubmitted(claim);
+  return claim;
 }
 
 export async function decideExpenseClaim(
@@ -527,7 +530,9 @@ export async function decideExpenseClaim(
     ipAddress,
   });
 
-  return toPublicExpenseClaim(await getClaimById(claimId));
+  const updated = toPublicExpenseClaim(await getClaimById(claimId));
+  await notifyExpenseDecided(updated, deciderId);
+  return updated;
 }
 
 export async function markClaimPaid(claimId: string, payerId: string) {
@@ -545,7 +550,9 @@ export async function markClaimPaid(claimId: string, payerId: string) {
   if (paid.rowCount === 0) {
     throw new ApiError(409, "Only an approved, unpaid claim can be marked paid");
   }
-  return toPublicExpenseClaim(await getClaimById(claimId));
+  const updated = toPublicExpenseClaim(await getClaimById(claimId));
+  await notifyExpensePaid(updated, payerId);
+  return updated;
 }
 
 export async function getClaimFile(claimId: string, requestingUserId: string): Promise<{ filePath: string; originalFilename: string }> {

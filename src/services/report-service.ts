@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { ApiError } from "../utils/api-error";
 import { ADMIN_AWARE_SUBTREE_CTE } from "../utils/subtree";
 
 // Same subtree-scoping convention as dashboard-service.ts - a report
@@ -392,5 +393,7 @@ export async function createSavedView(requestingUserId: string, input: SavedRepo
 }
 
 export async function deleteSavedView(viewId: string, requestingUserId: string): Promise<void> {
-  await pool.query("DELETE FROM saved_report_views WHERE id = $1 AND user_id = $2", [viewId, requestingUserId]);
+  const result = await pool.query("DELETE FROM saved_report_views WHERE id = $1 AND user_id = $2", [viewId, requestingUserId]);
+  // Nothing removed = not one of this person's views (or already gone).
+  if ((result.rowCount ?? 0) === 0) throw new ApiError(404, "Saved view not found");
 }

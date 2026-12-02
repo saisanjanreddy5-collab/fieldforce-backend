@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "b7e4f1a2-9c3d-4e5f-8a1b-2c3d4e5f6a7b",
     "name": "CRM - All APIs",
-    "description": "Complete scope: every API endpoint in the CRM backend, generated directly from the live backend route/validator source, originally on 2026-10-23 and last refreshed on 2026-11-25 against the current backend routes. Every endpoint below is real and currently deployed - nothing here is guessed.\n\n- `baseUrl` points at the LIVE server: https://skiacrm.nextechltd.in/api. To test, set `baseUrl` to the testing server https://devcrm.nextechltd.in/api (also saved as the `testingBaseUrl` variable) - please test there, not on live.\n- All endpoints (except Login/Refresh/Logout/Register, and the handful of genuinely public or webhook endpoints noted in their own folder/description) require `Authorization: Bearer <accessToken>`. This collection handles that for you via the `accessToken` collection variable - just run \"Login\" first and every other request will auto-use the token.\n- Every response is wrapped as `{ success: boolean, data: ..., message?: string }`. On error: `{ success: false, message: string, errors?: ... }` with a 4xx/5xx status code.\n- Most endpoints are gated by a permission string (shown in each request's description, e.g. `leads.view`). If a user's role doesn't have that permission, the API returns 403.\n- A few folders (Public QR, Public Website Leads, Support Tickets (Frappe Helpdesk sign-in), and specific webhook routes inside the Integrations folders) are genuinely NOT behind a user token - their descriptions explain the real mechanism (rate limiting only, or a shared-secret/HMAC signature header). Those are marked `noauth` and are mostly not relevant to a mobile app's own login flow.\n- This collection folds in and supersedes FieldForce-Login-Leads.postman_collection.json (Auth + Leads folders are unchanged / reused here) and adds every other module in the CRM.\n\n## What changed - refreshed 2026-11-25 (vs the 2026-11-20 version)\n\n- **This document (2026-11-24):** `baseUrl` now points at LIVE (https://skiacrm.nextechltd.in/api); testing server in `testingBaseUrl`. The **Access** line of Pick Up This Lead, Search Requests (leave), List Team Claims and Search Claims corrected to the real permission. Support tickets (Helpdesk) now opens at **https://helpdesk.nextechltd.in** (`GET /sso/launch` sends the browser there).\n\n**New endpoints:**\n- `PATCH /levels/{id}/archive` and `PATCH /levels/{id}/restore` - archive/restore a role (`levels.delete`, Admin). People on it keep everything.\n- `GET /leave/pending-oversight` - Admin view-only list of pending leave waiting on other managers (`leave_requests.view_all`).\n\n**Removed endpoints:**\n- `/targets`, `/incentive-plans`, `/commission-rules`, `/user-incentive-plans`, `/user-commissions` (all routes) - sales targets, incentive plans and commissions were removed from the CRM (2026-11-30), along with their `targets.*`, `incentive_plans.*`, `commission_rules.*` and `user_commissions.*` permissions. The team rollup (`GET /opportunities/team-rollup`) no longer returns `quota` per person.\n- `PATCH /fofo-onboarding/steps/{stepId}/decide` - FOFO onboarding no longer has an approval chain (2026-11-25).\n\n**Changed behaviour (same URLs):**\n- **Lead History is complete (2026-11-25).** `GET /leads/{id}/timeline` now also returns audit entries (`kind: \"audit\"`) for: lead created (`created`), consent recorded (`consent_granted`), shared / unshared (`shared`, `unshared`), opportunity created from the lead (`opportunity_created`) and its stage moves (`opportunity_stage_changed`), lead moving to Converted (`status_changed`), every FOFO/lead document action (`document_uploaded`, `document_replaced`, `document_status_changed`, `document_removed`, `document_restored`), FOFO push (`pushed_to_onboarding`) and scheduled transfers (`owner_reassigned`, `lead_field_updated`). Each has `summary` (reads after the actor name), `actorName`, `oldValue`, `newValue`, `createdAt`. Same response shape as before.\n- **FOFO push needs no approval (2026-11-25).** `POST /fofo-onboarding/{leadId}/push` works straight away - no reporting-manager approval and none of the 5 handoff steps (applicant, store, documents, commercials, go-live) need to be filled. The only requirement is the lead's mobile number (it becomes the store owner's SKIA FOFO login); without it -> 422. Push is now gated by the new permission `fofo_onboarding.push` (Admin, Manager **and Field Sales**). `GET /fofo-onboarding/{leadId}` no longer returns `approvalSteps` (now `{ lead, documents, consent }`). `PATCH /fofo-onboarding/steps/{stepId}/decide` is **removed**, and the Approvals inbox/history no longer contain `onboarding_push` items (leave + expense only). `fofo_onboarding.manage` now only means verifying documents.\n- **Permissions are per person now.** `permissions` from Login / `GET /auth/me` = role + per-person overrides, and every endpoint checks that same list. A deactivated account gets **401** \"This account has been deactivated\" on its next request - log the user out. New permission strings: `leads.claim`, `levels.delete`, `leave_requests.view_all`, `expense_claims.view_all`.\n- **Call Center can create from the Leads page.** Call Center now has `leads.view` + `leads.create`; their `POST /leads` works like `POST /leads/queue` (owned by them, starts at New, message \"Lead added to your queue\"). `POST /leads/{id}/claim` is gated by `leads.claim`.\n- **Activity scheduling clashes -> 409** on Create Activity (lead / opportunity), Update Activity and Create Teams Meeting: a person can't have two overlapping calls/meetings/visits, and a lead can't get the same activity type twice within 15 minutes. `errors.dueDate` has the message, `errors.suggestedDueDate` the next free time.\n- **Leave cover = same role.** `GET /leave/context` `peers` = active colleagues with the caller's role (company-wide); `POST /leave` refuses any other `coverUserId` (422). Leave requests now include `approverName` / `secondApproverName`.\n- **Admin oversight (view only).** `GET /leave/search`, `GET /expenses/team` and `GET /expenses/search` also accept the new view_all permissions and then cover the whole company. Deciding stays with each person's own manager (403 for the Admin).\n- **Admins report to no one.** A manager on an Admin is ignored on create / refused on update (422); moving someone to an Admin level clears their manager. Giving anyone an archived level -> 422.\n- **Levels** now return `isArchived` / `archivedAt`.\n- **Role permission matrix** `catalog` always lists every standard permission.\n- **Reports** validate their query values (422 on a bad month/date/id).\n- **Clearer errors everywhere:** a malformed id or date (e.g. `GET /leads/abc`) now returns **400** \"One of the values sent is not valid (for example an id or a date)\" instead of 500; saving a value another record already uses returns **409** \"This already exists - another record is using the same value\"; a link to a missing or in-use record returns **409**.\n- **Send to Field Sales / Reassign (2026-11-24):** every active Field Sales person on the lead's pincode is offered (any operation type), never anyone else; candidates include `operationType`; the choose-one 422 also returns `errors.pincode`.\n- **Every new lead starts at New** - including Call Center's own Add lead (`POST /leads/queue`, and `POST /leads` by Call Center), which used to start at FLC. FLC is always the deliberate next step (`POST /leads/{id}/start-flc`). Create Own Queue Lead's message is \"Lead added to your queue\".\n- Lead `ownerTeamName` and the reports' \"team\" value can list several teams, comma-separated (a person can be on more than one team).\n\n**2026-11-20 update - duplicate leads:** one active lead per mobile number. Create Lead, Create Own Queue Lead (Call Center) and Update Lead now return **409** (with `errors.phone`) when the phone already belongs to an active lead; Bulk Import skips such rows. New `GET /leads/duplicate-check` (live check while typing - phone = block, email = warning). List Leads / Export Leads accept `duplicatesOnly=true`; Quick Filter Counts adds `duplicates`. `duplicateOfLeadId` / `duplicateOfFullName` / `duplicateOfLeadNumber` on a lead are now worked out live (the other active lead with the same number), so they also appear on older pairs and clear once one is closed. Website / QR form submissions from a number that already has an active lead no longer create a second lead - they are logged on the existing lead's History (`repeat_inquiry`) and return that lead's number.\n\n**2026-11-11 update - two more QA fixes:** Qualify Lead no longer requires a specific logged call outcome (client decision - the earlier \"Call Done And Interested\" requirement was removed). Convert Lead to Opportunity's gate is now stricter and more accurate: Qualified alone is no longer enough - the lead must actually be owned by a field employee (i.e. really sent to Field Sales, not just Qualified and still sitting with Call Center) before an opportunity can be created against it. See both requests' own descriptions below for the exact new error messages.\n\n**2026-11-10 update - QA bug-fix pass (two rounds, 33 + 12 items):** new `Leads > Documents` folder - `GET /leads/{leadId}/documents`, `POST /leads/{leadId}/documents`, `GET /leads/documents/{documentId}/file`, `DELETE /leads/documents/{documentId}` (generic per-lead document upload, reusing FOFO Onboarding's own table/files, gated by `leads.view`/`leads.update` instead of a FOFO-specific permission - built for the Consent tab's evidence upload but usable for any lead). Validation tightened on Create Lead: `phone` is now mandatory (10 digits); `pincode`/`storePincode` (if given) must be 6 digits; `gstNumber` (if given) must be a valid GSTIN. New business-rule gates (both 422, both detailed in their own request descriptions below): Qualify Lead now requires the lead's last logged call disposition to be \"Call Done And Interested\"; Convert Lead to Opportunity now requires the lead to have already reached Qualified stage (was previously allowed from any stage, including brand-new leads). Get Opportunity History now includes a \"created\" entry it previously omitted entirely.\n\n**2026-11-05 update - the \"never permanently delete\" pass:** a full audit found 10 modules whose Delete button quietly hard-deleted the row (or, for Leads/Opportunities, had no archive view/restore at all even though they already soft-deleted). All 10 are fixed the same way - delete is now always archive (soft, recoverable), with a matching Restore endpoint and an `archived=true` query param on the List endpoint to see what's archived. Newly added: `PATCH /leads/{id}/restore`, `PATCH /opportunities/{id}/restore`, `PATCH /delegations/{id}/restore`, `PATCH /approval-bands/{id}/restore`, `PATCH /targets/{id}/restore`, `PATCH /commission-rules/{id}/restore`, `PATCH /user-incentive-plans/{id}/restore`, `PATCH /user-commissions/{id}/restore`, `PATCH /customer-contacts/{id}/restore`, `PATCH /customer-addresses/{id}/restore`. Plus a FOFO-document-specific version of the same idea (old uploads were already being archived on replace/remove, but nothing ever read that log back): `GET /fofo-onboarding/{leadId}/documents/{docType}/history`, `GET /fofo-onboarding/documents/archive/{archiveId}/file`, `PATCH /fofo-onboarding/documents/archive/{archiveId}/restore`. Also: Support Ticket creation now rejects leads that haven't reached Qualified/Converted stage yet (was previously open to any lead at any stage), and the ticket Assignee list now excludes Call Center accounts (they have no access to Support Tickets at all).\n\n**2026-11-02 update - newly added since the last version:** `POST /auth/change-password`; `POST /leads/queue` (Call Center's own \"Add lead\"); `GET /leads/sources`, `GET /leads/handed-off`, `GET /leads/export`, `GET /leads/{id}/timeline` (these existed on the backend before but were missing from this collection); the whole new \"Call Center Lifecycle\" folder under Leads - Log Call Disposition, Push to FLC, Pick Up This Lead, Qualify Lead, Escalate to SLC, Get Swap Candidates, Send to Field Sales, Reassign Lead; `createdFrom`/`createdTo` date-range filters on List Leads and Export Leads; `GET /reports/call-center-performance` and `GET /reports/field-sales-performance`; `GET /integrations/whatsapp/webhook` (verification handshake).\n\n## What changed - refreshed 2026-11-19 (vs the 2026-11-11 version)\n\n**Removed (the endpoints no longer exist - stop calling them):**\n- Whole `/support-tickets` API (list / create / get / status / assign / messages / reply) and `GET /leads/{id}/support-tickets` - tickets moved to Frappe Helpdesk. See the new folder \"Support Tickets (Frappe Helpdesk sign-in)\".\n- `/integrations/frappe/webhook/*` (server-to-server, never used by the app).\n\n**New:**\n- `GET /sso/launch` - open Helpdesk with one click (in a browser, see that folder) + reference-only SSO routes.\n- `GET /customers/{id}/support-portal` and `POST /customers/{id}/support-portal/invite` - a customer's support-portal access and invite email.\n- `GET|POST /lead-inquiry-options`, `PATCH /lead-inquiry-options/{id}` - the lists behind a lead's Inquiry Category / Inquiry Source.\n- `POST /leads/{id}/whatsapp-messages/media` - send a photo/video/document over WhatsApp.\n- `GET /public/whatsapp-media/{file}` - WhatsApp attachment files (public).\n- `GET /approvals/history` - what I've already approved/rejected.\n- `POST /integrations/helpdesk/sync` - Admin \"sync now\".\n\n**Changed behaviour (same URLs):**\n- `POST /leads/{id}/microsoft/email` - attachments now also accept **CSV**.\n- `GET /integrations/status` - now also returns `helpdesk` (true/false).\n- Leads visibility for Call Center: a **Qualified** lead that hasn't been sent to Field Sales yet now stays in every Call Center Executive's queue (`GET /leads?status=Qualified` returns it with `inOwnerScope: true`), whoever qualified it. It leaves their queue once it's sent to Field Sales.\n- Marking an opportunity **Won** (`PATCH /opportunities/{id}` with stage `won`) now automatically gives that customer support-portal access and emails them an invite.\n",
+    "description": "Complete scope: every API endpoint in the CRM backend, generated directly from the live backend route/validator source, originally on 2026-10-23 and last refreshed on 2026-11-25 against the current backend routes. Every endpoint below is real and currently deployed - nothing here is guessed.\n\n- `baseUrl` points at the LIVE server: https://skiacrm.nextechltd.in/api. To test, set `baseUrl` to the testing server https://devcrm.nextechltd.in/api (also saved as the `testingBaseUrl` variable) - please test there, not on live.\n- All endpoints (except Login/Refresh/Logout/Register, and the handful of genuinely public or webhook endpoints noted in their own folder/description) require `Authorization: Bearer <accessToken>`. This collection handles that for you via the `accessToken` collection variable - just run \"Login\" first and every other request will auto-use the token.\n- Every response is wrapped as `{ success: boolean, data: ..., message?: string }`. On error: `{ success: false, message: string, errors?: ... }` with a 4xx/5xx status code.\n- Most endpoints are gated by a permission string (shown in each request's description, e.g. `leads.view`). If a user's role doesn't have that permission, the API returns 403.\n- A few folders (Public QR, Public Website Leads, Support Tickets (Frappe Helpdesk sign-in), and specific webhook routes inside the Integrations folders) are genuinely NOT behind a user token - their descriptions explain the real mechanism (rate limiting only, or a shared-secret/HMAC signature header). Those are marked `noauth` and are mostly not relevant to a mobile app's own login flow.\n- This collection folds in and supersedes FieldForce-Login-Leads.postman_collection.json (Auth + Leads folders are unchanged / reused here) and adds every other module in the CRM.\n\n## What changed - refreshed 2026-11-25 (vs the 2026-11-20 version)\n\n- **This document (2026-11-24):** `baseUrl` now points at LIVE (https://skiacrm.nextechltd.in/api); testing server in `testingBaseUrl`. The **Access** line of Pick Up This Lead, Search Requests (leave), List Team Claims and Search Claims corrected to the real permission. Support tickets (Helpdesk) now opens at **https://helpdesk.nextechltd.in** (`GET /sso/launch` sends the browser there).\n\n**New endpoints:**\n- `PATCH /levels/{id}/archive` and `PATCH /levels/{id}/restore` - archive/restore a role (`levels.delete`, Admin). People on it keep everything.\n- `GET /leave/pending-oversight` - Admin view-only list of pending leave waiting on other managers (`leave_requests.view_all`).\n\n**Removed endpoints:**\n- `/targets`, `/incentive-plans`, `/commission-rules`, `/user-incentive-plans`, `/user-commissions` (all routes) - sales targets, incentive plans and commissions were removed from the CRM (2026-11-30), along with their `targets.*`, `incentive_plans.*`, `commission_rules.*` and `user_commissions.*` permissions. The team rollup (`GET /opportunities/team-rollup`) no longer returns `quota` per person.\n- `PATCH /fofo-onboarding/steps/{stepId}/decide` - FOFO onboarding no longer has an approval chain (2026-11-25).\n\n**Changed behaviour (same URLs):**\n- **Lead History is complete (2026-11-25).** `GET /leads/{id}/timeline` now also returns audit entries (`kind: \"audit\"`) for: lead created (`created`), consent recorded (`consent_granted`), shared / unshared (`shared`, `unshared`), opportunity created from the lead (`opportunity_created`) and its stage moves (`opportunity_stage_changed`), lead moving to Converted (`status_changed`), every FOFO/lead document action (`document_uploaded`, `document_replaced`, `document_status_changed`, `document_removed`, `document_restored`), FOFO push (`pushed_to_onboarding`) and scheduled transfers (`owner_reassigned`, `lead_field_updated`). Each has `summary` (reads after the actor name), `actorName`, `oldValue`, `newValue`, `createdAt`. Same response shape as before.\n- **FOFO push needs no approval (2026-11-25).** `POST /fofo-onboarding/{leadId}/push` works straight away - no reporting-manager approval and none of the 5 handoff steps (applicant, store, documents, commercials, go-live) need to be filled. The only requirement is the lead's mobile number (it becomes the store owner's SKIA FOFO login); without it -> 422. Push is now gated by the new permission `fofo_onboarding.push` (Admin, Manager **and Field Sales**). `GET /fofo-onboarding/{leadId}` no longer returns `approvalSteps` (now `{ lead, documents, consent }`). `PATCH /fofo-onboarding/steps/{stepId}/decide` is **removed**, and the Approvals inbox/history no longer contain `onboarding_push` items (leave + expense only). `fofo_onboarding.manage` now only means verifying documents.\n- **Permissions are per person now.** `permissions` from Login / `GET /auth/me` = role + per-person overrides, and every endpoint checks that same list. A deactivated account gets **401** \"This account has been deactivated\" on its next request - log the user out. New permission strings: `leads.claim`, `levels.delete`, `leave_requests.view_all`, `expense_claims.view_all`.\n- **Call Center can create from the Leads page.** Call Center now has `leads.view` + `leads.create`; their `POST /leads` works like `POST /leads/queue` (owned by them, starts at New, message \"Lead added to your queue\"). `POST /leads/{id}/claim` is gated by `leads.claim`.\n- **Activity scheduling clashes -> 409** on Create Activity (lead / opportunity), Update Activity and Create Teams Meeting: a person can't have two overlapping calls/meetings/visits, and a lead can't get the same activity type twice within 15 minutes. `errors.dueDate` has the message, `errors.suggestedDueDate` the next free time.\n- **Leave cover = same role.** `GET /leave/context` `peers` = active colleagues with the caller's role (company-wide); `POST /leave` refuses any other `coverUserId` (422). Leave requests now include `approverName` / `secondApproverName`.\n- **Admin oversight (view only).** `GET /leave/search`, `GET /expenses/team` and `GET /expenses/search` also accept the new view_all permissions and then cover the whole company. Deciding stays with each person's own manager (403 for the Admin).\n- **Admins report to no one.** A manager on an Admin is ignored on create / refused on update (422); moving someone to an Admin level clears their manager. Giving anyone an archived level -> 422.\n- **Levels** now return `isArchived` / `archivedAt`.\n- **Role permission matrix** `catalog` always lists every standard permission.\n- **Reports** validate their query values (422 on a bad month/date/id).\n- **Clearer errors everywhere:** a malformed id or date (e.g. `GET /leads/abc`) now returns **400** \"One of the values sent is not valid (for example an id or a date)\" instead of 500; saving a value another record already uses returns **409** \"This already exists - another record is using the same value\"; a link to a missing or in-use record returns **409**.\n- **Send to Field Sales / Reassign (2026-11-24):** every active Field Sales person on the lead's pincode is offered (any operation type), never anyone else; candidates include `operationType`; the choose-one 422 also returns `errors.pincode`.\n- **Every new lead starts at New** - including Call Center's own Add lead (`POST /leads/queue`, and `POST /leads` by Call Center), which used to start at FLC. FLC is always the deliberate next step (`POST /leads/{id}/start-flc`). Create Own Queue Lead's message is \"Lead added to your queue\".\n- Lead `ownerTeamName` and the reports' \"team\" value can list several teams, comma-separated (a person can be on more than one team).\n\n**2026-11-20 update - duplicate leads:** one active lead per mobile number. Create Lead, Create Own Queue Lead (Call Center) and Update Lead now return **409** (with `errors.phone`) when the phone already belongs to an active lead; Bulk Import skips such rows. New `GET /leads/duplicate-check` (live check while typing - phone = block, email = warning). List Leads / Export Leads accept `duplicatesOnly=true`; Quick Filter Counts adds `duplicates`. `duplicateOfLeadId` / `duplicateOfFullName` / `duplicateOfLeadNumber` on a lead are now worked out live (the other active lead with the same number), so they also appear on older pairs and clear once one is closed. Website / QR form submissions from a number that already has an active lead no longer create a second lead - they are logged on the existing lead's History (`repeat_inquiry`) and return that lead's number.\n\n**2026-11-11 update - two more QA fixes:** Qualify Lead no longer requires a specific logged call outcome (client decision - the earlier \"Call Done And Interested\" requirement was removed). Convert Lead to Opportunity's gate is now stricter and more accurate: Qualified alone is no longer enough - the lead must actually be owned by a field employee (i.e. really sent to Field Sales, not just Qualified and still sitting with Call Center) before an opportunity can be created against it. See both requests' own descriptions below for the exact new error messages.\n\n**2026-11-10 update - QA bug-fix pass (two rounds, 33 + 12 items):** new `Leads > Documents` folder - `GET /leads/{leadId}/documents`, `POST /leads/{leadId}/documents`, `GET /leads/documents/{documentId}/file`, `DELETE /leads/documents/{documentId}` (generic per-lead document upload, reusing FOFO Onboarding's own table/files, gated by `leads.view`/`leads.update` instead of a FOFO-specific permission - built for the Consent tab's evidence upload but usable for any lead). Validation tightened on Create Lead: `phone` is now mandatory (10 digits); `pincode`/`storePincode` (if given) must be 6 digits; `gstNumber` (if given) must be a valid GSTIN. New business-rule gates (both 422, both detailed in their own request descriptions below): Qualify Lead now requires the lead's last logged call disposition to be \"Call Done And Interested\"; Convert Lead to Opportunity now requires the lead to have already reached Qualified stage (was previously allowed from any stage, including brand-new leads). Get Opportunity History now includes a \"created\" entry it previously omitted entirely.\n\n**2026-11-05 update - the \"never permanently delete\" pass:** a full audit found 10 modules whose Delete button quietly hard-deleted the row (or, for Leads/Opportunities, had no archive view/restore at all even though they already soft-deleted). All 10 are fixed the same way - delete is now always archive (soft, recoverable), with a matching Restore endpoint and an `archived=true` query param on the List endpoint to see what's archived. Newly added: `PATCH /leads/{id}/restore`, `PATCH /opportunities/{id}/restore`, `PATCH /delegations/{id}/restore`, `PATCH /approval-bands/{id}/restore`, `PATCH /targets/{id}/restore`, `PATCH /commission-rules/{id}/restore`, `PATCH /user-incentive-plans/{id}/restore`, `PATCH /user-commissions/{id}/restore`, `PATCH /customer-contacts/{id}/restore`, `PATCH /customer-addresses/{id}/restore`. Plus a FOFO-document-specific version of the same idea (old uploads were already being archived on replace/remove, but nothing ever read that log back): `GET /fofo-onboarding/{leadId}/documents/{docType}/history`, `GET /fofo-onboarding/documents/archive/{archiveId}/file`, `PATCH /fofo-onboarding/documents/archive/{archiveId}/restore`. Also: Support Ticket creation now rejects leads that haven't reached Qualified/Converted stage yet (was previously open to any lead at any stage), and the ticket Assignee list now excludes Call Center accounts (they have no access to Support Tickets at all).\n\n**2026-11-02 update - newly added since the last version:** `POST /auth/change-password`; `POST /leads/queue` (Call Center's own \"Add lead\"); `GET /leads/sources`, `GET /leads/handed-off`, `GET /leads/export`, `GET /leads/{id}/timeline` (these existed on the backend before but were missing from this collection); the whole new \"Call Center Lifecycle\" folder under Leads - Log Call Disposition, Push to FLC, Pick Up This Lead, Qualify Lead, Escalate to SLC, Get Swap Candidates, Send to Field Sales, Reassign Lead; `createdFrom`/`createdTo` date-range filters on List Leads and Export Leads; `GET /reports/call-center-performance` and `GET /reports/field-sales-performance`; `GET /integrations/whatsapp/webhook` (verification handshake).\n\n## What changed - refreshed 2026-11-19 (vs the 2026-11-11 version)\n\n**Removed (the endpoints no longer exist - stop calling them):**\n- Whole `/support-tickets` API (list / create / get / status / assign / messages / reply) and `GET /leads/{id}/support-tickets` - tickets moved to Frappe Helpdesk. See the new folder \"Support Tickets (Frappe Helpdesk sign-in)\".\n- `/integrations/frappe/webhook/*` (server-to-server, never used by the app).\n\n**New:**\n- `GET /sso/launch` - open Helpdesk with one click (in a browser, see that folder) + reference-only SSO routes.\n- `GET /customers/{id}/support-portal` and `POST /customers/{id}/support-portal/invite` - a customer's support-portal access and invite email.\n- `GET|POST /lead-inquiry-options`, `PATCH /lead-inquiry-options/{id}` - the lists behind a lead's Inquiry Category / Inquiry Source.\n- `POST /leads/{id}/whatsapp-messages/media` - send a photo/video/document over WhatsApp.\n- `GET /public/whatsapp-media/{file}` - WhatsApp attachment files (public).\n- `GET /approvals/history` - what I've already approved/rejected.\n- `POST /integrations/helpdesk/sync` - Admin \"sync now\".\n\n**Changed behaviour (same URLs):**\n- `POST /leads/{id}/microsoft/email` - attachments now also accept **CSV**.\n- `GET /integrations/status` - now also returns `helpdesk` (true/false).\n- Leads visibility for Call Center: a **Qualified** lead that hasn't been sent to Field Sales yet now stays in every Call Center Executive's queue (`GET /leads?status=Qualified` returns it with `inOwnerScope: true`), whoever qualified it. It leaves their queue once it's sent to Field Sales.\n- Marking an opportunity **Won** (`PATCH /opportunities/{id}` with stage `won`) now automatically gives that customer support-portal access and emails them an invite.\n\n\n2026-12-02: added the **Notifications (alerts)** folder (bell / alerts screen; same APIs for web and mobile). Phone push alerts (Firebase) added the same day - Register/Remove Phone and the Flutter setup guide are in that folder.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -261,6 +261,18 @@
       "key": "inviteToken",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "notificationId",
+      "value": "",
+      "type": "string",
+      "description": "An alert's id - copy from List Notifications."
+    },
+    {
+      "key": "fcmToken",
+      "value": "",
+      "type": "string",
+      "description": "A phone's Firebase token (URL-encoded), for Remove Phone."
     }
   ],
   "item": [
@@ -485,6 +497,745 @@
             },
             "description": "**Access:** any logged-in user (Bearer token)\n\nRequires: valid access token (no specific permission - every role, including Call Center and Field Sales, can change their own password). `newPassword` must be at least 8 characters. Response: `{ success: true, data: null, message: \"Password changed\" }`.\n\n**Success response (from the controller code):**\n- HTTP 200 - `{ success: true, data: null, message: \"Password changed - please log in again\" }`\n- On error: `{ success: false, message, errors? }` with a 4xx/5xx code (422 = validation failed, `errors` lists each field).\n\n**Fields accepted (JSON body)** (from the backend validator, 2026-11-20 - anything not listed is ignored):\n- `currentPassword`: string - **required**\n- `newPassword`: string - **required**"
           }
+        }
+      ]
+    },
+    {
+      "name": "Notifications (alerts)",
+      "description": "Every person's own alerts - the bell in the web app and the alerts screen in the mobile app read the SAME endpoints, so reading an alert on the phone marks it read on the web too.\n\n**When alerts are created (2026-12-02):**\n| type | category | who gets it |\n|---|---|---|\n| `lead_assigned` | leads | the new owner of a lead (Send to Field Sales, reassign, escalation, website/QR enquiry, round robin) |\n| `leads_bulk_assigned` | leads | one alert with the count after a bulk import / scheduled transfer (`data.count`, no entity) |\n| `lead_reassigned_away` | leads | the previous owner, when someone else moved their lead |\n| `lead_waiting_for_field` | leads | admins/managers who can assign it (priority `high`); marked read automatically once the lead gets a field person. Reminded again after 2 hours and after a day (`data.reminder` = 1 / 2) |\n| `lead_shared` | leads | the person a lead was shared with |\n| `activity_assigned` | activities | the assignee, when someone else schedules a call / meeting / visit for them (`data.leadId`, `data.activityType`, `data.dueAt`) |\n| `activity_reminder` | activities | the assignee, 15 min before a call / Teams meeting / site visit (priority `high`; `data.leadId`, `data.activityType`, `data.dueAt`) |\n| `activity_overdue` | activities | the assignee, 1 hour after a call / meeting / visit is due and still not done (same `data`) |\n| `daily_summary` | activities | everyone with something on, 9 AM Mon-Sat: today's calls / meetings / visits, overdue, approvals waiting (`data.calls`, `meetings`, `visits`, `overdue`, `approvals`; no entity - open the home / my-day screen) |\n| `leave_approval_requested` | approvals | the approver; marked read automatically once decided or cancelled |\n| `leave_request_decided` | approvals | the person who applied (`data.decision` = approved / rejected) |\n| `expense_approval_requested` | approvals | the approver; marked read automatically once decided |\n| `expense_claim_decided` | approvals | the claimant (`data.decision`) |\n| `expense_claim_paid` | approvals | the claimant |\n| `approval_overdue` | approvals | the approver when a leave / expense waits 2 days at their step; at 4 days the approver's manager too (priority `high`) |\n| `deal_won` / `deal_lost` | deals | the lead's owner (if someone else marked it) and the owner's manager (`entityType` = opportunity, `data.leadId`) |\n\nNobody is ever alerted about their own action. New types may be added later - show unknown types with a generic icon instead of failing.\n\n**One alert (fields):** `id`, `type`, `category` (leads | activities | approvals | deals), `priority` (normal | high), `title`, `body` (may be null), `entityType` (lead | activity | leave_request | expense_claim | opportunity | null), `entityId`, `link` (web path - the app can ignore it), `actor` ({id, name} or null), `data` (extra ids, see table), `isRead`, `readAt`, `createdAt` (ISO).\n\n**Opening an alert in the app:** call Mark Read, then open the screen by `entityType` + `entityId`: `lead` -> lead details; `activity` -> the lead in `data.leadId`; `opportunity` -> the deal (or its lead, `data.leadId`); `leave_request` / `expense_claim` -> the approvals screen for `*_approval_requested` and `approval_overdue`, otherwise the person's own leave / expense screen.\n\n**Suggested app flow:** call Unread Count on app start and when the app comes back to the foreground (badge on the bell / app icon); call List Notifications when the alerts screen opens and page with `nextCursor`.\n\n---\n## Phone push alerts (Firebase Cloud Messaging) - Flutter setup\nEvery alert above is ALSO pushed to the person's phones, so it pops up even when the app is closed. Packages: `firebase_core`, `firebase_messaging` (+ `flutter_local_notifications` to show alerts while the app is open).\n\n**One-time project setup**\n1. One Firebase project, created with the company's Google account. Add the Android app (package name) and the iOS app (bundle id); run `flutterfire configure`.\n2. iOS: upload an APNs Authentication Key (.p8, Apple Developer account) in Firebase -> Project settings -> Cloud Messaging; enable Push Notifications + Background Modes > Remote notifications in Xcode.\n3. Give the backend team the **service-account key file** (Firebase -> Project settings -> Service accounts -> Generate new private key). It goes on the server as `FIREBASE_SERVICE_ACCOUNT_FILE`. Never put it inside the app.\n4. Android: create two notification channels at app start - `fieldforce_alerts` (normal importance) and `fieldforce_urgent` (high importance; used for reminders and leads waiting) - and set `fieldforce_alerts` as `com.google.firebase.messaging.default_notification_channel_id` in AndroidManifest.xml. Android 13+: ask for the POST_NOTIFICATIONS permission.\n\n**In the app**\n- After login (and on every app start while logged in): `requestPermission()`, then `getToken()` -> **Register Phone**. Also call Register Phone from `onTokenRefresh`.\n- On logout: **Remove Phone** (with the old login token) BEFORE calling /auth/logout and clearing tokens.\n- Tapped push: `FirebaseMessaging.onMessageOpenedApp` + `getInitialMessage()` -> read `message.data` -> call Mark Read with `data.notificationId` -> open the screen by `data.entityType` / `data.entityId` (same rules as above; `data.extra` is a JSON string with the alert's extra ids, e.g. `leadId`).\n- App open (`FirebaseMessaging.onMessage`): show an in-app banner / local notification and refresh the bell count from `data.unreadCount`.\n- `data.kind`: `alert` = a new alert (has a title/body); `unread_count` = silent update after alerts were read elsewhere - just update the badge to `data.unreadCount` (iOS sets the app-icon badge by itself); `test` = from Send Test Push.\n- All `data` values are strings: kind, notificationId, type, category, priority, entityType, entityId, link, unreadCount, extra.\n\n**Checking it works:** log in on the phone, then call **Send Test Push** - it returns each registered phone's result. **List My Phones** shows the last push time / last error of each phone. Dead tokens (app uninstalled) are removed automatically; phones not seen for 60 days are removed too.",
+      "item": [
+        {
+          "name": "List Notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications?status=all&limit=20&category=&cursor=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "all",
+                  "description": "all | unread (default all)"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "1-50, default 20"
+                },
+                {
+                  "key": "category",
+                  "value": "",
+                  "description": "optional: leads | activities | approvals",
+                  "disabled": true
+                },
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "optional: nextCursor from the previous page",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nNewest first. Page with `cursor` = the previous response's `nextCursor` (null = no more). The cursor is opaque - don't build it yourself; a bad one gives 422.\n\nResponse: `{ success: true, data: { items: [<alert>...], nextCursor: string | null, unreadCount: number } }`"
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications?status=all&limit=20&category=&cursor=",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "all",
+                      "description": "all | unread (default all)"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "description": "1-50, default 20"
+                    },
+                    {
+                      "key": "category",
+                      "value": "",
+                      "description": "optional: leads | activities | approvals",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "",
+                      "description": "optional: nextCursor from the previous page",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nNewest first. Page with `cursor` = the previous response's `nextCursor` (null = no more). The cursor is opaque - don't build it yourself; a bad one gives 422.\n\nResponse: `{ success: true, data: { items: [<alert>...], nextCursor: string | null, unreadCount: number } }`"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"items\": [\n      {\n        \"id\": \"3f0c2b9e-1a7d-4c55-9b0e-6d2f1c8a4e11\",\n        \"type\": \"lead_assigned\",\n        \"category\": \"leads\",\n        \"priority\": \"normal\",\n        \"title\": \"New lead: Swathi · Bengaluru Urban\",\n        \"body\": \"Ravi sent this lead to Field Sales - Covers pincode 560098 · 2 open leads\",\n        \"entityType\": \"lead\",\n        \"entityId\": \"9b1d7c2a-5e44-4f0b-8c3a-2a6e1f9d0b77\",\n        \"link\": \"/leads?leadId=9b1d7c2a-5e44-4f0b-8c3a-2a6e1f9d0b77\",\n        \"actor\": {\n          \"id\": \"6a2e9f10-3b8c-4d7e-a1f5-0c9b8d7e6f54\",\n          \"name\": \"Ravi\"\n        },\n        \"data\": {},\n        \"isRead\": false,\n        \"readAt\": null,\n        \"createdAt\": \"2026-12-02T06:51:12.418Z\"\n      }\n    ],\n    \"nextCursor\": null,\n    \"unreadCount\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Unread Count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/unread-count",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "unread-count"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nThe number for the red badge. Response: `{ success: true, data: { unreadCount: number } }`"
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/unread-count",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "unread-count"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nThe number for the red badge. Response: `{ success: true, data: { unreadCount: number } }`"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"unreadCount\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Mark Read",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/{{notificationId}}/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nNo body. Response: `{ data: { notification: <alert>, unreadCount } }`. 404 if the id isn't one of yours; 400 if it isn't a valid id."
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/{{notificationId}}/read",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "{{notificationId}}",
+                    "read"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nNo body. Response: `{ data: { notification: <alert>, unreadCount } }`. 404 if the id isn't one of yours; 400 if it isn't a valid id."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"notification\": {\n      \"id\": \"3f0c2b9e-1a7d-4c55-9b0e-6d2f1c8a4e11\",\n      \"type\": \"lead_assigned\",\n      \"category\": \"leads\",\n      \"priority\": \"normal\",\n      \"title\": \"New lead: Swathi · Bengaluru Urban\",\n      \"body\": \"Ravi sent this lead to Field Sales - Covers pincode 560098 · 2 open leads\",\n      \"entityType\": \"lead\",\n      \"entityId\": \"9b1d7c2a-5e44-4f0b-8c3a-2a6e1f9d0b77\",\n      \"link\": \"/leads?leadId=9b1d7c2a-5e44-4f0b-8c3a-2a6e1f9d0b77\",\n      \"actor\": {\n        \"id\": \"6a2e9f10-3b8c-4d7e-a1f5-0c9b8d7e6f54\",\n        \"name\": \"Ravi\"\n      },\n      \"data\": {},\n      \"isRead\": true,\n      \"readAt\": \"2026-12-02T06:52:03.101Z\",\n      \"createdAt\": \"2026-12-02T06:51:12.418Z\"\n    },\n    \"unreadCount\": 0\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Mark Unread",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/{{notificationId}}/unread",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "{{notificationId}}",
+                "unread"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nNo body. Same response as Mark Read."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark All Read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/read-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "read-all"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nBody optional: `{}` marks everything read, `{ \"category\": \"approvals\" }` only that category. Response: `{ data: { updated: number, unreadCount: number } }`",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/read-all",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "read-all"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nBody optional: `{}` marks everything read, `{ \"category\": \"approvals\" }` only that category. Response: `{ data: { updated: number, unreadCount: number } }`",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"All marked as read\",\n  \"data\": {\n    \"updated\": 3,\n    \"unreadCount\": 0\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Remove Notification",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/{{notificationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "{{notificationId}}"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nRemoves one of your alerts. Response: `{ data: { unreadCount } }`. Alerts are also removed automatically after 90 days."
+          },
+          "response": []
+        },
+        {
+          "name": "Register Phone (push)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "devices"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nSaves this phone's Firebase token so alerts are pushed to it. Call after login, on every app start while logged in, and from `onTokenRefresh`. Same token again = just updated. If another person logs in on the same phone, the token moves to them. Max 10 phones per person (oldest dropped).\n\n**Body:** `token` (required, the FCM token), `platform` (required: android | ios), `appVersion` (optional), `deviceName` (optional, e.g. \"Pixel 7\" - shown in List My Phones).\n\nResponse 201: the phone (the token itself is never sent back).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"<FirebaseMessaging.instance.getToken()>\",\n  \"platform\": \"android\",\n  \"appVersion\": \"1.0.0\",\n  \"deviceName\": \"Pixel 7\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/devices",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "devices"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nSaves this phone's Firebase token so alerts are pushed to it. Call after login, on every app start while logged in, and from `onTokenRefresh`. Same token again = just updated. If another person logs in on the same phone, the token moves to them. Max 10 phones per person (oldest dropped).\n\n**Body:** `token` (required, the FCM token), `platform` (required: android | ios), `appVersion` (optional), `deviceName` (optional, e.g. \"Pixel 7\" - shown in List My Phones).\n\nResponse 201: the phone (the token itself is never sent back).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"<FirebaseMessaging.instance.getToken()>\",\n  \"platform\": \"android\",\n  \"appVersion\": \"1.0.0\",\n  \"deviceName\": \"Pixel 7\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Phone registered for push alerts\",\n  \"data\": {\n    \"id\": \"c2d7e1f0-7a3b-4b9e-8f21-5d6c4b3a2e10\",\n    \"platform\": \"android\",\n    \"appVersion\": \"1.0.0\",\n    \"deviceName\": \"Pixel 7\",\n    \"lastSeenAt\": \"2026-12-02T08:10:00.000Z\",\n    \"lastPushAt\": null,\n    \"lastError\": null,\n    \"registeredAt\": \"2026-12-02T08:10:00.000Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Remove Phone (logout)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/devices/{{fcmToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "devices",
+                "{{fcmToken}}"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nStops pushing to this phone. Call at logout, BEFORE /auth/logout (it needs the login token). Put the FCM token in the path (URL-encode it). Calling it twice is fine. Response: `{ data: { removed: boolean } }`"
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/devices/{{fcmToken}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "devices",
+                    "{{fcmToken}}"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nStops pushing to this phone. Call at logout, BEFORE /auth/logout (it needs the login token). Put the FCM token in the path (URL-encode it). Calling it twice is fine. Response: `{ data: { removed: boolean } }`"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Phone removed from push alerts\",\n  \"data\": {\n    \"removed\": true\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List My Phones",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "devices"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nThe phones registered for the signed-in person, newest first, with `lastPushAt` / `lastError` - for checking push setup."
+          },
+          "response": []
+        },
+        {
+          "name": "Send Test Push",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/devices/test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "devices",
+                "test"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nSends \"Test alert - Push alerts are working on this phone.\" to every phone of the signed-in person (not saved in the alerts list) and returns each phone's result. 503 = Firebase isn't set up on that server yet; 422 = no phone registered for you yet."
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/devices/test",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "devices",
+                    "test"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nSends \"Test alert - Push alerts are working on this phone.\" to every phone of the signed-in person (not saved in the alerts list) and returns each phone's result. 503 = Firebase isn't set up on that server yet; 422 = no phone registered for you yet."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"sent\": 1,\n    \"failed\": 0,\n    \"devices\": [\n      {\n        \"platform\": \"android\",\n        \"deviceName\": \"Pixel 7\",\n        \"ok\": true,\n        \"error\": null,\n        \"removed\": false\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "My Alert Settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "preferences"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nThe alerts that concern the signed-in person (by their permissions - e.g. approval alerts only for approvers; alerts the company switched off are left out), each with `inApp` (bell / alerts list) and `push` (phone pop-up). `mandatory` = required by the company, show it locked. `isCustom` = the person changed it; `defaultInApp` / `defaultPush` = what it would be otherwise. Group the screen by `categories`."
+          },
+          "response": [
+            {
+              "name": "Example response",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/preferences",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "preferences"
+                  ]
+                },
+                "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nThe alerts that concern the signed-in person (by their permissions - e.g. approval alerts only for approvers; alerts the company switched off are left out), each with `inApp` (bell / alerts list) and `push` (phone pop-up). `mandatory` = required by the company, show it locked. `isCustom` = the person changed it; `defaultInApp` / `defaultPush` = what it would be otherwise. Group the screen by `categories`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"categories\": [\n      {\n        \"key\": \"leads\",\n        \"label\": \"Leads\"\n      },\n      {\n        \"key\": \"activities\",\n        \"label\": \"Reminders\"\n      },\n      {\n        \"key\": \"approvals\",\n        \"label\": \"Approvals\"\n      }\n    ],\n    \"items\": [\n      {\n        \"type\": \"lead_assigned\",\n        \"category\": \"leads\",\n        \"label\": \"New lead assigned to you\",\n        \"description\": \"A lead becomes yours - sent to Field Sales, reassigned, escalated, or a new website/QR enquiry\",\n        \"inApp\": true,\n        \"push\": false,\n        \"mandatory\": false,\n        \"isCustom\": true,\n        \"defaultInApp\": true,\n        \"defaultPush\": true\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Change My Alert Settings",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "preferences"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nSaves one or more alerts at once (send only what changed). `push` is forced off when `inApp` is off. Setting an alert back to its default forgets the personal choice. 422 for an alert that is required by the company, doesn't concern this person, or doesn't exist. Response: the same shape as My Alert Settings.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"type\": \"lead_assigned\",\n      \"inApp\": true,\n      \"push\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset My Alert Settings",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "preferences"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\nEvery alert back to the company / Level default. Response: the same shape as My Alert Settings."
+          },
+          "response": []
+        },
+        {
+          "name": "Live Stream (web app only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/stream",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "stream"
+              ]
+            },
+            "description": "**Access:** logged in (any role - no permission needed; every person only ever sees and changes their own alerts). A deactivated account gets 401.\n\n**Used by the web app only - the mobile app does not need this** (it gets phone push alerts instead).\n\nServer-Sent Events (`text/event-stream`) that stays open: first `ready` {unreadCount}, then `notification` {notification, unreadCount} for each new alert and `unread_count` {unreadCount} when alerts are read elsewhere. The server closes it when the access token expires; reconnect with a fresh token. Postman can't display a never-ending response nicely."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Alert Management (admin)",
+      "description": "Company-wide alert rules and per-Level defaults. Per person, the most specific rule wins: the company switch (Off = nobody gets it; Required = everyone, bell + phone, can't be turned off) > the person's own setting > their Level default > on. Every change is recorded in the audit log.",
+      "item": [
+        {
+          "name": "Get Alert Management",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notification-settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notification-settings"
+              ]
+            },
+            "description": "**Access:** logged in + permission `notification_settings.manage` (Admin). Settings -> Alerts in the web app.\n\nEvery alert with `enabled` / `mandatory` (+ who changed it last), and the Levels with head-counts and how many alerts they have changed."
+          },
+          "response": []
+        },
+        {
+          "name": "Change Alert (company-wide)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/notification-settings/types/lead_assigned",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notification-settings",
+                "types",
+                "lead_assigned"
+              ]
+            },
+            "description": "**Access:** logged in + permission `notification_settings.manage` (Admin). Settings -> Alerts in the web app.\n\nBody: `enabled` and/or `mandatory`. Off also clears Required. 404 for an unknown alert type.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"mandatory\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Level Defaults",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notification-settings/levels/{{levelId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notification-settings",
+                "levels",
+                "{{levelId}}"
+              ]
+            },
+            "description": "**Access:** logged in + permission `notification_settings.manage` (Admin). Settings -> Alerts in the web app.\n\nEach alert's default `inApp` / `push` for that Level (`isCustom` = differs from on/on)."
+          },
+          "response": []
+        },
+        {
+          "name": "Change Level Defaults",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/notification-settings/levels/{{levelId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notification-settings",
+                "levels",
+                "{{levelId}}"
+              ]
+            },
+            "description": "**Access:** logged in + permission `notification_settings.manage` (Admin). Settings -> Alerts in the web app.\n\nBody `items`: [{type, inApp, push}] - only what changed. Applies to everyone at the Level who hasn't changed that alert themselves.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"type\": \"activity_reminder\",\n      \"inApp\": true,\n      \"push\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
       ]
     },
@@ -2356,7 +3107,7 @@
                 }
               ]
             },
-            "description": "**Access:** logged in + permission `users.view`\n\nQuery params `page`/`limit` are both optional (default 1/50, limit max 200). Response: `{ success: true, data: { users: [...], total } }` (paginated, scoped by role - Admin sees everyone including inactive, others see within their own tree).\n\n**Fields accepted (query parameters)** (from the backend validator, 2026-11-20 - anything not listed is ignored):\n- `page`: number - optional\n- `limit`: number - optional"
+            "description": "**Access:** logged in + permission `users.view`\n\nQuery params `page`/`limit` are both optional (default 1/50, limit max 200). Response: `{ success: true, data: { users: [...], total } }` (paginated, scoped by role - Admin sees everyone including inactive, others see within their own tree).\n\n**Fields accepted (query parameters)** (from the backend validator, 2026-11-20 - anything not listed is ignored):\n- `page`: number - optional\n- `limit`: number - optional\n\n**Pincodes (2026-12-02):** each user has `pincodeCount` (how many pincodes they cover) and `pincodes` - filled only for someone with no saved locations (pincodes typed in by hand); for someone with locations it is empty (a whole state is thousands). Their locations are in `territories`."
           },
           "response": [
             {
@@ -2383,7 +3134,7 @@
                     }
                   ]
                 },
-                "description": "**Access:** logged in + permission `users.view`\n\nRequires permission: `users.view`. Query params `page`/`limit` are both optional (default 1/50, limit max 200). Response: `{ success: true, data: { users: [...], total } }` (paginated, scoped by role - Admin sees everyone including inactive, others see within their own tree).\n\n**Fields accepted (query parameters)** (from the backend validator, 2026-11-19 - anything not listed is ignored):\n- `page`: number - optional\n- `limit`: number - optional"
+                "description": "**Access:** logged in + permission `users.view`\n\nQuery params `page`/`limit` are both optional (default 1/50, limit max 200). Response: `{ success: true, data: { users: [...], total } }` (paginated, scoped by role - Admin sees everyone including inactive, others see within their own tree).\n\n**Fields accepted (query parameters)** (from the backend validator, 2026-11-20 - anything not listed is ignored):\n- `page`: number - optional\n- `limit`: number - optional\n\n**Pincodes (2026-12-02):** each user has `pincodeCount` (how many pincodes they cover) and `pincodes` - filled only for someone with no saved locations (pincodes typed in by hand); for someone with locations it is empty (a whole state is thousands). Their locations are in `territories`."
               },
               "status": "OK",
               "code": 200,
@@ -2458,7 +3209,7 @@
                 "territories"
               ]
             },
-            "description": "**Access:** logged in + permission `users.view`\n\nReturns the distinct list of territory strings already in use across users. Response: `{ success: true, data: string[] }`."
+            "description": "**Access:** logged in + permission `users.view`\n\nEveryone (in your reporting tree) who has saved locations, with each location's names and ids. Optional `?userId=` for one person. Response: `{ success: true, data: [{ userId, userName, territories: [{ stateId, stateName, cityId, cityName, areaId, areaName, pincode }], pincodes, pincodeCount }] }`.\n\n`pincodeCount` = how many pincodes their locations cover. `pincodes` (every one of them) is only filled when `?userId=` is given - a whole-state location covers thousands, so the list of everyone leaves it empty (2026-12-02)."
           },
           "response": [
             {
@@ -2475,7 +3226,7 @@
                     "territories"
                   ]
                 },
-                "description": "**Access:** logged in + permission `users.view`\n\nRequires permission: `users.view`. Returns the distinct list of territory strings already in use across users. Response: `{ success: true, data: string[] }`."
+                "description": "**Access:** logged in + permission `users.view`\n\nEveryone (in your reporting tree) who has saved locations, with each location's names and ids. Optional `?userId=` for one person. Response: `{ success: true, data: [{ userId, userName, territories: [{ stateId, stateName, cityId, cityName, areaId, areaName, pincode }], pincodes, pincodeCount }] }`.\n\n`pincodeCount` = how many pincodes their locations cover. `pincodes` (every one of them) is only filled when `?userId=` is given - a whole-state location covers thousands, so the list of everyone leaves it empty (2026-12-02)."
               },
               "status": "OK",
               "code": 200,
