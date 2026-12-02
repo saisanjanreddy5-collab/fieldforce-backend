@@ -209,8 +209,8 @@ export async function notifyExpensePaid(claim: ExpenseLike, payerId: string): Pr
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OVERDUE_STAGES = [
-  { stage: 1, after: 2 * DAY_MS, until: 4 * DAY_MS, text: "2 days" },
-  { stage: 2, after: 4 * DAY_MS, until: 14 * DAY_MS, text: "4 days" },
+  { stage: 1, after: 2 * DAY_MS, until: 4 * DAY_MS },
+  { stage: 2, after: 4 * DAY_MS, until: 14 * DAY_MS },
 ];
 
 interface PendingStepRow {
@@ -251,6 +251,10 @@ export async function remindOverdueApprovals(claim: (entityId: string, kind: str
       const step = OVERDUE_STAGES.find((s) => age >= s.after && age < s.until);
       if (!step) continue;
       if (!(await claim(row.id, `approval_overdue_${row.kind}`, step.stage, row.step_since))) continue;
+      // How long it has really been waiting (a request first reminded on day
+      // 9 says 9 days, not the 2 / 4 day point that triggered it).
+      const days = Math.floor(age / DAY_MS);
+      const waited = `${days} day${days === 1 ? "" : "s"}`;
       const what = row.kind === "leave" ? `${row.requester}'s ${leaveLabel(row.detail).toLowerCase()}` : `${row.requester}'s ${money(Number(row.amount))} claim`;
       const entityType = row.kind === "leave" ? "leave_request" : "expense_claim";
       const permission: ApprovePermission = row.kind === "leave" ? "leave_requests.approve" : "expense_claims.approve";
@@ -260,7 +264,7 @@ export async function remindOverdueApprovals(claim: (entityId: string, kind: str
       await notify({
         type: "approval_overdue",
         recipientIds: deciders,
-        title: `Waiting ${step.text} for you: ${what}`,
+        title: `Waiting ${waited} for you: ${what}`,
         body: row.kind === "leave" ? "Approve or reject it in Approvals" : `${row.detail} · Approve or reject it in Approvals`,
         entityType,
         entityId: row.id,
@@ -272,7 +276,7 @@ export async function remindOverdueApprovals(claim: (entityId: string, kind: str
         await notify({
           type: "approval_overdue",
           recipientIds: [row.approver_manager_id],
-          title: `Waiting ${step.text}: ${what}`,
+          title: `Waiting ${waited}: ${what}`,
           body: `Still waiting for ${row.approver_name ?? "the approver"} to decide`,
           entityType,
           entityId: row.id,

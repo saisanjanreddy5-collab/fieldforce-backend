@@ -119,6 +119,13 @@ export const update = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, lead, "Lead updated");
 });
 
+// Only the location (the body is already narrowed by updateLeadLocationSchema);
+// same lead-scope check as any edit, inside updateLead.
+export const updateLocation = asyncHandler(async (req: Request, res: Response) => {
+  const lead = await leadService.updateLead(String(req.params.id), req.body, req.user!.id, req.ip);
+  sendSuccess(res, lead, "Location saved");
+});
+
 export const remove = asyncHandler(async (req: Request, res: Response) => {
   await leadService.deleteLead(String(req.params.id), req.user!.id, req.ip);
   sendSuccess(res, null, "Lead deleted");

@@ -207,6 +207,12 @@ export const updateLeadSchema = createLeadSchema
   .partial()
   .extend({ startDate: z.string().optional() });
 
+// Just the lead's location - the "Add the lead's location" box that Mark
+// Qualified / Send to Field Sales open. Anything else sent is dropped.
+export const updateLeadLocationSchema = createLeadSchema
+  .pick({ pincode: true, stateId: true, districtId: true, areaId: true })
+  .partial();
+
 // Deliberately separate from createLeadSchema, not a subset of it - that
 // one uses z.string().email() etc. for a human typing one lead directly,
 // where rejecting a bad value immediately is the right UX. Bulk-imported
