@@ -49,8 +49,7 @@
     "test:expense-receipt-filename": "ts-node src/scripts/testExpenseReceiptFilename.ts",
     "test:approval-history": "ts-node src/scripts/testApprovalHistory.ts",
     "test:welcome-message-and-skia-already-registered": "ts-node src/scripts/testWelcomeMessageAndSkiaAlreadyRegistered.ts",
-    "test:sso-authorization-flow": "ts-node src/scripts/testSsoAuthorizationFlow.ts",
-    "test:lead-merge": "ts-node src/scripts/testLeadMerge.ts"
+    "test:sso-authorization-flow": "ts-node src/scripts/testSsoAuthorizationFlow.ts"
   },
   "keywords": [],
   "author": "",

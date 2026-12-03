@@ -3,9 +3,7 @@ import { asyncHandler } from "../utils/async-handler";
 import { sendSuccess } from "../utils/response";
 import * as leadService from "../services/lead-service";
 import * as leadCallCenterService from "../services/lead-call-center-service";
-import * as leadExportService from "../services/lead-export-service";
-import * as leadMergeService from "../services/lead-merge-service";
-import { ROLES } from "../utils/roles";
+import * as leadExportService from "../services/lead-export-service";import { ROLES } from "../utils/roles";
 
 export const create = asyncHandler(async (req: Request, res: Response) => {
   // Call Center creating from the Leads page gets exactly the same result as
@@ -135,11 +133,6 @@ export const remove = asyncHandler(async (req: Request, res: Response) => {
 export const restore = asyncHandler(async (req: Request, res: Response) => {
   await leadService.restoreLead(String(req.params.id), req.user!.id, req.ip);
   sendSuccess(res, null, "Lead restored");
-});
-
-export const merge = asyncHandler(async (req: Request, res: Response) => {
-  const lead = await leadMergeService.mergeLeads(String(req.params.id), req.body.duplicateLeadId, req.user!.id, req.ip);
-  sendSuccess(res, lead, "Leads merged");
 });
 
 export const share = asyncHandler(async (req: Request, res: Response) => {
