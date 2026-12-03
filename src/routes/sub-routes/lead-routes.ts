@@ -16,6 +16,7 @@ import {
   duplicateCheckQuerySchema,
   listLeadsExportQuerySchema,
   listLeadsQuerySchema,
+  mergeLeadsSchema,
   shareLeadSchema,
   updateLeadSchema,
   updateLeadLocationSchema,
@@ -104,6 +105,8 @@ router.patch(
 );
 router.delete("/:id", requirePermission("leads.delete"), leadController.remove);
 router.patch("/:id/restore", requirePermission("leads.delete"), leadController.restore);
+// Merging archives the duplicate, so it needs the same right as archiving.
+router.post("/:id/merge", requirePermission("leads.delete"), validateBody(mergeLeadsSchema), leadController.merge);
 
 router.get("/:id/shares", requirePermission("leads.view"), leadController.listShares);
 router.post("/:id/share", requirePermission("leads.share"), validateBody(shareLeadSchema), leadController.share);
