@@ -316,9 +316,3 @@ export const duplicateCheckQuerySchema = z.object({
   email: z.string().trim().max(255).optional(),
   excludeLeadId: uuid.optional(),
 });
-
-// POST /leads/:id/merge - :id is the lead that stays; this one is merged
-// into it and archived.
-export const mergeLeadsSchema = z.object({
-  duplicateLeadId: uuid,
-});
