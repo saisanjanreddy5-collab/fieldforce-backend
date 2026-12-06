@@ -107,7 +107,12 @@ async function main(): Promise<void> {
     // listTeamRequests has always been scoped to "starts within the next 30
     // days" (unrelated to this fix) - pick a near date so that window never
     // accidentally excludes this request and produces a false failure here.
-    const nearFutureDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    // A week ahead, moved to a weekday - a weekend date has no working days
+    // and the leave request is (rightly) refused, so on a Sunday this test
+    // used to fail for that reason alone.
+    const near = new Date(Date.now() + 7 * 86400000);
+    while (near.getUTCDay() === 0 || near.getUTCDay() === 6) near.setUTCDate(near.getUTCDate() + 1);
+    const nearFutureDate = near.toISOString().slice(0, 10);
     const leaveRequest = await createLeaveRequest(cc1Id, {
       kind: "casual",
       startDate: nearFutureDate,

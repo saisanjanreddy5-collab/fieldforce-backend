@@ -481,6 +481,9 @@ async function resolveAutoAssignee(input: CreateLeadInput, creatorId: string): P
 // reached it - SLC is now the last calling tier before Qualified.
 export const FLC_STAGE = "FLC";
 export const SLC_STAGE = "SLC";
+// The Source given to a lead a field person adds themselves (shown in the
+// Source filter and reports next to website / QR / bulk import).
+export const FIELD_SELF_SOURCED = "Field (self-sourced)";
 
 // Lead sharing across the whole Call Center floor: any active Call Center
 // Executive can see and work any lead still at New/FLC/SLC, not just the one
@@ -785,7 +788,9 @@ export async function createLead(
 
   // Who it goes to is worked out first (read-only lookups), so the
   // transaction below holds one connection briefly and never waits on another.
-  const { ownerId, status } = await resolveStartingOwner(input, creatorId, options);
+  const { ownerId, status, fieldSourced } = await resolveStartingOwner(input, creatorId, options);
+  // Where it came from, for reports: a field person's own lead.
+  if (fieldSourced && !input.source?.trim()) input = { ...input, source: FIELD_SELF_SOURCED };
 
   // The duplicate check, the lead, its consent and their History entries all
   // happen in one transaction. The per-number lock makes two people saving
@@ -850,8 +855,9 @@ async function resolveStartingOwner(
   input: CreateLeadInput,
   creatorId: string,
   options?: CreateLeadOptions
-): Promise<{ ownerId: string | null; status: string | undefined }> {
+): Promise<{ ownerId: string | null; status: string | undefined; fieldSourced: boolean }> {
   let ownerId: string | null;
+  let fieldSourced = false;
   // input.status is only ever non-undefined for a trusted internal caller
   // (see CreateLeadInput's own comment on that field) - every real
   // HTTP-driven create omits it and gets the computed default below.
@@ -867,8 +873,21 @@ async function resolveStartingOwner(
     status = status ?? "New";
   } else {
     ownerId = input.ownerId ?? (await resolveAutoAssignee(input, creatorId));
+    // A lead typed in that starts with a field person - they added it
+    // themselves, or an admin/manager gave it straight to one - is already
+    // in Field Sales: the call center's New -> FLC -> SLC calling rounds
+    // don't apply, so it starts Qualified (a deal can be created at once;
+    // the location is asked for then). Leads from the call center, website,
+    // QR codes and imports (requiresQualification) keep the normal path.
+    if (!options?.requiresQualification && status === undefined && ownerId) {
+      const owner = await pool.query<{ role: string }>("SELECT role FROM users WHERE id = $1", [ownerId]);
+      if (owner.rows[0]?.role === "agent") {
+        status = "Qualified";
+        fieldSourced = ownerId === creatorId;
+      }
+    }
   }
-  return { ownerId, status };
+  return { ownerId, status, fieldSourced };
 }
 
 async function insertLead(

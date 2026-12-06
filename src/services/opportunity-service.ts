@@ -6,6 +6,7 @@ import { queueCustomerHelpdeskSync, queueCustomerHelpdeskSyncForLead } from "./f
 import { recordAuditEvent, listAuditLogForEntity } from "./audit-log-service";
 import { SUBTREE_CTE } from "../utils/subtree";
 import { notifyDealClosed } from "./lead-notification-service";
+import { assertLeadHasCity } from "./lead-location-service";
 
 // Still Call Center's own floor (New/FLC/SLC) - matches
 // lead-call-center-service.ts's own isCallCenterTierStage, duplicated here
@@ -172,8 +173,8 @@ export async function convertLeadToOpportunity(leadId: string, input: Opportunit
   // reasoning as LeadAssignmentFacts.ownerRole there). An Opportunity (Field
   // Sales' own pipeline) must never exist before a lead is genuinely with a
   // field employee, not merely Qualified and still sitting with Call Center.
-  const stageCheck = await pool.query<{ status: string; ownerRole: string | null }>(
-    `SELECT l.status, u.role AS "ownerRole" FROM leads l LEFT JOIN users u ON u.id = l.owner_id WHERE l.id = $1`,
+  const stageCheck = await pool.query<{ status: string; ownerRole: string | null; districtId: string | null }>(
+    `SELECT l.status, u.role AS "ownerRole", l.district_id AS "districtId" FROM leads l LEFT JOIN users u ON u.id = l.owner_id WHERE l.id = $1`,
     [leadId]
   );
   if (stageCheck.rows.length === 0) {
@@ -188,6 +189,10 @@ export async function convertLeadToOpportunity(leadId: string, input: Opportunit
     }
     throw new ApiError(422, "This lead must be sent to Field Sales before an opportunity can be created");
   }
+  // A deal needs to know where the customer is. Leads from the call center
+  // always have it by now; a lead a field person added themselves may not -
+  // the screen asks for it right here (the location box) before the deal.
+  assertLeadHasCity({ districtId: stageCheck.rows[0].districtId }, "creating an opportunity");
 
   const client = await pool.connect();
   try {

@@ -55,6 +55,8 @@ async function main(): Promise<void> {
 
     // --- Real end-to-end round-trip through the actual service, not just the schema ---
     const lead = await createLead({ fullName: "Customer Address Pincode Round-Trip Test" }, testadminId, undefined, {});
+    // A deal needs the lead's city (opportunity-service.ts) - give the test lead one.
+    await pool.query("UPDATE leads SET district_id = (SELECT id FROM districts ORDER BY name LIMIT 1) WHERE id = $1", [lead.id]);
     createdLeadIds.push(lead.id);
     // Opportunity creation now requires the lead to actually be with Field
     // Sales (owner's role = agent, not just stage = Qualified) - this test

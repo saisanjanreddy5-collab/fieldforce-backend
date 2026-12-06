@@ -41,11 +41,11 @@ async function main(): Promise<void> {
 
     // Lead A: the field rep adds this one themselves, via the plain "New lead"
     // form (no requiresQualification option - matches the real controller
-    // path). Lands at 'New', owned by its own creator - must stay visible
-    // despite being a raw stage, or adding your own lead would make it vanish.
+    // path). Starts Qualified (a field person's own lead skips the call
+    // center's calling rounds), owned by its own creator, and visible.
     const leadA = await createLead({ fullName: `${nameTag} - Self Added`, phone: `9${runTag.slice(-9)}` }, fsId);
     createdLeadIds.push(leadA.id);
-    assertEqual("Self-added lead lands at New, owned by the field rep", leadA.status === "New" && leadA.ownerId === fsId, true);
+    assertEqual("Self-added lead starts Qualified, owned by the field rep", leadA.status === "Qualified" && leadA.ownerId === fsId, true);
 
     // Lead B: a raw FLC lead that ends up owned by the field rep (the stray
     // edge case this filter guards against - e.g. a mis-click Reassign).
