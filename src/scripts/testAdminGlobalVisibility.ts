@@ -46,6 +46,8 @@ async function main(): Promise<void> {
   const createdLeadIds: string[] = [];
   try {
     const lead = await createLead({ fullName: "Admin Global Visibility Test Lead" }, managerUnderAId);
+    // A deal needs the lead's city (opportunity-service.ts) - give the test lead one.
+    await pool.query("UPDATE leads SET district_id = (SELECT id FROM districts ORDER BY name LIMIT 1) WHERE id = $1", [lead.id]);
     createdLeadIds.push(lead.id);
     assertEqual("Admin A (same branch) can see the lead", await isLeadVisibleToUser(lead.id, adminAId), true);
     assertEqual("Admin B (unrelated branch) can ALSO see the lead", await isLeadVisibleToUser(lead.id, adminBId), true);

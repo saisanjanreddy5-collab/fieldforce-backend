@@ -105,6 +105,8 @@ async function main(): Promise<void> {
   try {
     console.log("\n--- Scenario A: shared-but-not-owned lead cannot be converted ---");
     const leadA = await createLead({ fullName: "P3Cfix Conversion Test Lead A" }, ids.owner);
+    // A deal needs the lead's city (opportunity-service.ts) - give the test lead one.
+    await pool.query("UPDATE leads SET district_id = (SELECT id FROM districts ORDER BY name LIMIT 1) WHERE id = $1", [leadA.id]);
     createdLeadIds.push(leadA.id);
     // Opportunity creation now requires the lead to have reached Qualified -
     // this test is about ownership/authorization, not the Call Center
@@ -123,6 +125,8 @@ async function main(): Promise<void> {
     );
 
     const leadB = await createLead({ fullName: "P3Cfix Conversion Test Lead B" }, ids.owner);
+    // A deal needs the lead's city (opportunity-service.ts) - give the test lead one.
+    await pool.query("UPDATE leads SET district_id = (SELECT id FROM districts ORDER BY name LIMIT 1) WHERE id = $1", [leadB.id]);
     createdLeadIds.push(leadB.id);
     await pool.query("UPDATE leads SET status = 'Qualified' WHERE id = $1", [leadB.id]);
     await assertSucceeds("manager (subtree, not direct owner) can convert a subordinate's lead", () =>

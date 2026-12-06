@@ -26,6 +26,8 @@ async function main(): Promise<void> {
 
   try {
     const lead = await createLead({ fullName: "Quote History Test Lead" }, testadminId, undefined, {});
+    // A deal needs the lead's city (opportunity-service.ts) - give the test lead one.
+    await pool.query("UPDATE leads SET district_id = (SELECT id FROM districts ORDER BY name LIMIT 1) WHERE id = $1", [lead.id]);
     createdLeadIds.push(lead.id);
     await pool.query("UPDATE leads SET status = 'Qualified', owner_id = $1 WHERE id = $2", [fieldAgent.rows[0].id, lead.id]);
     const opp = await convertLeadToOpportunity(lead.id, { name: "Quote History Test Opp" }, testadminId);

@@ -273,6 +273,12 @@
       "value": "",
       "type": "string",
       "description": "A phone's Firebase token (URL-encoded), for Remove Phone."
+    },
+    {
+      "key": "deviceId",
+      "value": "",
+      "type": "string",
+      "description": "A registered phone's id - copy from List My Phones."
     }
   ],
   "item": [
@@ -931,6 +937,56 @@
                 {
                   "key": "Content-Type",
                   "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Phone removed from push alerts\",\n  \"data\": {\n    \"removed\": true\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Remove Phone by ID",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/notifications/devices/by-id/{{deviceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "devices",
+                "by-id",
+                "{{deviceId}}"
+              ]
+            },
+            "description": "**Access:** any logged-in user - only their own phones\n\nRemoves one of your registered phones from push alerts by its id (from List My Phones), e.g. an old phone you no longer have. On logout from the phone itself, use Remove Phone (logout) with the FCM token instead.\n\nResponse: `{ success: true, data: { removed: true } }`. 404 if that phone isn't yours or doesn't exist."
+          },
+          "response": [
+            {
+              "name": "Example response (shape - values are placeholders)",
+              "originalRequest": {
+                "method": "DELETE",
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/devices/by-id/{{deviceId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "devices",
+                    "by-id",
+                    "{{deviceId}}"
+                  ]
+                },
+                "description": "**Access:** any logged-in user - only their own phones\n\nRemoves one of your registered phones from push alerts by its id (from List My Phones), e.g. an old phone you no longer have. On logout from the phone itself, use Remove Phone (logout) with the FCM token instead.\n\nResponse: `{ success: true, data: { removed: true } }`. 404 if that phone isn't yours or doesn't exist."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
                 }
               ],
               "body": "{\n  \"success\": true,\n  \"message\": \"Phone removed from push alerts\",\n  \"data\": {\n    \"removed\": true\n  }\n}"
@@ -2850,6 +2906,68 @@
                 },
                 "description": "**Access:** logged in + permission `leads.reassign`\n\n`ownerId` (uuid) is required - the new owner. Response: `{ success: true, data: <updated lead>, message: \"Lead reassigned\" }`.\n\n**Success response (from the controller code):**\n- HTTP 200 - `{ success: true, data: <lead>, message: \"Lead reassigned\" }`\n- On error: `{ success: false, message, errors? }` with a 4xx/5xx code (422 = validation failed, `errors` lists each field).\n\n**Fields accepted (JSON body)** (from the backend validator, 2026-11-20 - anything not listed is ignored):\n- `ownerId`: string - **required**"
               }
+            },
+            {
+              "name": "Field Sales Recommendations",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/leads/{{leadId}}/field-recommendations?mode=send",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "leads",
+                    "{{leadId}}",
+                    "field-recommendations"
+                  ],
+                  "query": [
+                    {
+                      "key": "mode",
+                      "value": "send",
+                      "description": "send (default) or reassign - reassign leaves out the current owner"
+                    }
+                  ]
+                },
+                "description": "**Access:** `leads.send_to_field` or `leads.reassign`, and the lead must be in your scope\n\nThe ranked list of field people for the Send to Field Sales / Reassign dialogs: closest first (pincode, then city, then state), then available (not on leave), then least busy. `recommended: true` marks the auto pick. `exactMatches` = how many cover the lead's exact pincode (0 = nobody does).\n\nResponse: `{ success: true, data: { location: { pincode, areaName, cityName, stateName, summary }, candidates: [...], exactMatches } }`."
+              },
+              "response": [
+                {
+                  "name": "Example response (shape - values are placeholders)",
+                  "originalRequest": {
+                    "method": "GET",
+                    "url": {
+                      "raw": "{{baseUrl}}/leads/{{leadId}}/field-recommendations?mode=send",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "leads",
+                        "{{leadId}}",
+                        "field-recommendations"
+                      ],
+                      "query": [
+                        {
+                          "key": "mode",
+                          "value": "send",
+                          "description": "send (default) or reassign - reassign leaves out the current owner"
+                        }
+                      ]
+                    },
+                    "description": "**Access:** `leads.send_to_field` or `leads.reassign`, and the lead must be in your scope\n\nThe ranked list of field people for the Send to Field Sales / Reassign dialogs: closest first (pincode, then city, then state), then available (not on leave), then least busy. `recommended: true` marks the auto pick. `exactMatches` = how many cover the lead's exact pincode (0 = nobody does).\n\nResponse: `{ success: true, data: { location: { pincode, areaName, cityName, stateName, summary }, candidates: [...], exactMatches } }`."
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"OK\",\n  \"data\": {\n    \"location\": {\n      \"pincode\": \"560048\",\n      \"areaName\": \"Mahadevapura S.O\",\n      \"cityName\": \"Bengaluru Urban\",\n      \"stateName\": \"Karnataka\",\n      \"summary\": \"Mahadevapura S.O, Bengaluru Urban, Karnataka - 560048\"\n    },\n    \"candidates\": [\n      {\n        \"id\": \"<user uuid>\",\n        \"name\": \"Field User\",\n        \"email\": \"field.user@example.com\",\n        \"designation\": \"Sales Officer\",\n        \"match\": \"pincode\",\n        \"coverage\": 0,\n        \"reason\": \"Covers pincode 560048\",\n        \"openLeads\": 3,\n        \"onLeave\": false,\n        \"recommended\": true,\n        \"lastFieldLeadAt\": null,\n        \"territory\": \"Bengaluru Urban\"\n      }\n    ],\n    \"exactMatches\": 1\n  }\n}"
+                }
+              ]
             }
           ]
         },
@@ -3404,6 +3522,166 @@
               "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"630615b5-1e10-4298-a663-744d694b04cb\",\n    \"name\": \"<name>\",\n    \"territory\": null,\n    \"managerName\": null,\n    \"levelName\": null,\n    \"approvesUpTo\": null,\n    \"directReports\": [\n      {\n        \"id\": \"11e852a5-2278-46b4-92a5-ff2bb14c66b2\",\n        \"name\": \"<name>\"\n      },\n      {\n        \"id\": \"58a43ef5-6032-4ce3-aa07-c34d73b05ed1\",\n        \"name\": \"<name>\"\n      }\n    ],\n    \"ownLeadCount\": 2,\n    \"teamPeopleBelow\": 11,\n    \"teamLeadCountBelow\": 73,\n    \"peers\": []\n  }\n}"
             }
           ]
+        },
+        {
+          "name": "Check Email / Mobile Availability",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/users/availability?email=someone@example.com&mobile=9000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "availability"
+              ],
+              "query": [
+                {
+                  "key": "email",
+                  "value": "someone@example.com",
+                  "description": "optional - email or mobile is required"
+                },
+                {
+                  "key": "mobile",
+                  "value": "9000000000",
+                  "description": "optional - email or mobile is required"
+                },
+                {
+                  "key": "excludeUserId",
+                  "value": "",
+                  "disabled": true,
+                  "description": "uuid - the user being edited, so it never matches itself"
+                }
+              ]
+            },
+            "description": "**Access:** `users.view`\n\nLive check while typing on the Add/Edit person form: is this email or mobile already another person's account? At least one of `email` / `mobile` is required.\n\nResponse: `{ success: true, data: { email: { taken, takenBy? }, mobile: { taken, takenBy? } } }`."
+          },
+          "response": [
+            {
+              "name": "Example response (shape - values are placeholders)",
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/users/availability?email=someone@example.com&mobile=9000000000",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "availability"
+                  ],
+                  "query": [
+                    {
+                      "key": "email",
+                      "value": "someone@example.com",
+                      "description": "optional - email or mobile is required"
+                    },
+                    {
+                      "key": "mobile",
+                      "value": "9000000000",
+                      "description": "optional - email or mobile is required"
+                    },
+                    {
+                      "key": "excludeUserId",
+                      "value": "",
+                      "disabled": true,
+                      "description": "uuid - the user being edited, so it never matches itself"
+                    }
+                  ]
+                },
+                "description": "**Access:** `users.view`\n\nLive check while typing on the Add/Edit person form: is this email or mobile already another person's account? At least one of `email` / `mobile` is required.\n\nResponse: `{ success: true, data: { email: { taken, takenBy? }, mobile: { taken, takenBy? } } }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"OK\",\n  \"data\": {\n    \"email\": {\n      \"taken\": false\n    },\n    \"mobile\": {\n      \"taken\": true,\n      \"takenBy\": \"Field User\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Preview Territory Pincodes",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/users/territories/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "territories",
+                "preview"
+              ]
+            },
+            "description": "**Access:** `users.view`\n\nBefore saving a person's territories: how many pincodes do these locations cover? Each territory is a state, optionally narrowed to a city, optionally to one area (`areaId` needs `cityId`). Max 500 territories.\n\nResponse: `{ success: true, data: { pincodeCount } }`.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"territories\": [\n    {\n      \"stateId\": \"<state uuid>\",\n      \"cityId\": \"<city uuid, optional>\",\n      \"areaId\": \"<area uuid, optional - needs cityId>\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Example response (shape - values are placeholders)",
+              "originalRequest": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/users/territories/preview",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "territories",
+                    "preview"
+                  ]
+                },
+                "description": "**Access:** `users.view`\n\nBefore saving a person's territories: how many pincodes do these locations cover? Each territory is a state, optionally narrowed to a city, optionally to one area (`areaId` needs `cityId`). Max 500 territories.\n\nResponse: `{ success: true, data: { pincodeCount } }`.",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"territories\": [\n    {\n      \"stateId\": \"<state uuid>\",\n      \"cityId\": \"<city uuid, optional>\",\n      \"areaId\": \"<area uuid, optional - needs cityId>\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"OK\",\n  \"data\": {\n    \"pincodeCount\": 42\n  }\n}"
+            }
+          ]
         }
       ]
     },
@@ -3955,6 +4233,210 @@
                 }
               ],
               "body": "{\n  \"success\": true,\n  \"data\": {\n    \"states\": [\n      {\n        \"id\": \"e16522a6-3da7-4cc9-aff9-4beef5b5e369\",\n        \"name\": \"<name>\",\n        \"zoneId\": \"22d0fc3b-84b0-4a3c-8fe4-cd37616b02f1\",\n        \"gstCode\": \"37\"\n      },\n      {\n        \"id\": \"a1bf0229-8076-41ea-a31b-10ba8639e575\",\n        \"name\": \"<name>\",\n        \"zoneId\": \"06aba838-7dc1-461b-8cbc-e83dbddcf186\",\n        \"gstCode\": \"18\"\n      }\n    ],\n    \"total\": 24\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List Cities",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/geography/cities?stateId=<state uuid>",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "geography",
+                "cities"
+              ],
+              "query": [
+                {
+                  "key": "stateId",
+                  "value": "<state uuid>",
+                  "description": "stateId or stateIds is required"
+                },
+                {
+                  "key": "stateIds",
+                  "value": "",
+                  "disabled": true,
+                  "description": "comma-separated uuids (max 40), instead of stateId"
+                },
+                {
+                  "key": "search",
+                  "value": "",
+                  "disabled": true,
+                  "description": "optional, name contains"
+                }
+              ]
+            },
+            "description": "**Access:** any logged-in user (Bearer token)\n\nCities of one state (`stateId`) or several (`stateIds=a,b,c`). Used by the location picker (State -> City -> Area).\n\nResponse: `{ success: true, data: { cities: [{ id, name, stateId, stateName }] } }`."
+          },
+          "response": [
+            {
+              "name": "Example response (shape - values are placeholders)",
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/geography/cities?stateId=<state uuid>",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "geography",
+                    "cities"
+                  ],
+                  "query": [
+                    {
+                      "key": "stateId",
+                      "value": "<state uuid>",
+                      "description": "stateId or stateIds is required"
+                    },
+                    {
+                      "key": "stateIds",
+                      "value": "",
+                      "disabled": true,
+                      "description": "comma-separated uuids (max 40), instead of stateId"
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true,
+                      "description": "optional, name contains"
+                    }
+                  ]
+                },
+                "description": "**Access:** any logged-in user (Bearer token)\n\nCities of one state (`stateId`) or several (`stateIds=a,b,c`). Used by the location picker (State -> City -> Area).\n\nResponse: `{ success: true, data: { cities: [{ id, name, stateId, stateName }] } }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"OK\",\n  \"data\": {\n    \"cities\": [\n      {\n        \"id\": \"<city uuid>\",\n        \"name\": \"Bengaluru Urban\",\n        \"stateId\": \"<state uuid>\",\n        \"stateName\": \"Karnataka\"\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List Areas (or look up a pincode)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/geography/areas?pincode=560048",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "geography",
+                "areas"
+              ],
+              "query": [
+                {
+                  "key": "pincode",
+                  "value": "560048",
+                  "description": "6 digits - fills city/state from the pincode. Or use cityId / cityIds"
+                },
+                {
+                  "key": "cityId",
+                  "value": "",
+                  "disabled": true,
+                  "description": "uuid"
+                },
+                {
+                  "key": "cityIds",
+                  "value": "",
+                  "disabled": true,
+                  "description": "comma-separated uuids (max 200)"
+                },
+                {
+                  "key": "search",
+                  "value": "",
+                  "disabled": true,
+                  "description": "optional, name contains"
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true,
+                  "description": "default 1"
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "disabled": true,
+                  "description": "max 200; leave out for all"
+                }
+              ]
+            },
+            "description": "**Access:** any logged-in user (Bearer token)\n\nAreas (post offices) of one city (`cityId`), several (`cityIds=a,b,c`), or one `pincode`. Typing a pincode on a lead's location uses this to fill Area, City and State.\n\nResponse: `{ success: true, data: { areas: [{ id, name, pincode, latitude, longitude, cityId, cityName, stateId, stateName }], total } }`."
+          },
+          "response": [
+            {
+              "name": "Example response (shape - values are placeholders)",
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/geography/areas?pincode=560048",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "geography",
+                    "areas"
+                  ],
+                  "query": [
+                    {
+                      "key": "pincode",
+                      "value": "560048",
+                      "description": "6 digits - fills city/state from the pincode. Or use cityId / cityIds"
+                    },
+                    {
+                      "key": "cityId",
+                      "value": "",
+                      "disabled": true,
+                      "description": "uuid"
+                    },
+                    {
+                      "key": "cityIds",
+                      "value": "",
+                      "disabled": true,
+                      "description": "comma-separated uuids (max 200)"
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true,
+                      "description": "optional, name contains"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true,
+                      "description": "default 1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50",
+                      "disabled": true,
+                      "description": "max 200; leave out for all"
+                    }
+                  ]
+                },
+                "description": "**Access:** any logged-in user (Bearer token)\n\nAreas (post offices) of one city (`cityId`), several (`cityIds=a,b,c`), or one `pincode`. Typing a pincode on a lead's location uses this to fill Area, City and State.\n\nResponse: `{ success: true, data: { areas: [{ id, name, pincode, latitude, longitude, cityId, cityName, stateId, stateName }], total } }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"OK\",\n  \"data\": {\n    \"areas\": [\n      {\n        \"id\": \"<area uuid>\",\n        \"name\": \"Mahadevapura S.O\",\n        \"pincode\": \"560048\",\n        \"latitude\": 12.99,\n        \"longitude\": 77.69,\n        \"cityId\": \"<city uuid>\",\n        \"cityName\": \"Bengaluru Urban\",\n        \"stateId\": \"<state uuid>\",\n        \"stateName\": \"Karnataka\"\n      }\n    ],\n    \"total\": 1\n  }\n}"
             }
           ]
         }

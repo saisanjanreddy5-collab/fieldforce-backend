@@ -25,6 +25,8 @@ async function main(): Promise<void> {
   try {
     // --- Leads ---
     const lead = await createLead({ fullName: "Archive Restore Test Lead" }, testadminId, undefined, {});
+    // A deal needs the lead's city (opportunity-service.ts) - give the test lead one.
+    await pool.query("UPDATE leads SET district_id = (SELECT id FROM districts ORDER BY name LIMIT 1) WHERE id = $1", [lead.id]);
     createdLeadIds.push(lead.id);
 
     const activeBefore = await listLeadsForUser(testadminId, { page: 1, limit: 100 });
