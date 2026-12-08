@@ -58,12 +58,16 @@ export async function resolveLeadLocation(
     const area = areaId ? areas.rows.find((a) => a.id === areaId)! : areas.rows.length === 1 ? areas.rows[0] : undefined;
     const districts = [...new Set(areas.rows.map((a) => a.district_id))];
     const states = [...new Set(areas.rows.map((a) => a.state_id))];
+    // A pincode spanning two cities settles on one once its area is picked -
+    // or when the city given is one of them (e.g. the mobile app sends the
+    // pincode + city without an area). A city outside the pincode is ignored:
+    // the pincode wins.
+    const givenCity = !area && districtId ? areas.rows.find((a) => a.district_id === districtId) : undefined;
     return {
       pincode,
       areaId: area?.id ?? null,
-      // A pincode spanning two cities settles on one only once its area is picked.
-      districtId: area?.district_id ?? (districts.length === 1 ? districts[0] : null),
-      stateId: area?.state_id ?? (states.length === 1 ? states[0] : null),
+      districtId: area?.district_id ?? givenCity?.district_id ?? (districts.length === 1 ? districts[0] : null),
+      stateId: area?.state_id ?? givenCity?.state_id ?? (states.length === 1 ? states[0] : null),
     };
   }
 
