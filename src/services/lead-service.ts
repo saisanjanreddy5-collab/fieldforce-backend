@@ -1040,6 +1040,11 @@ export interface BulkImportResult {
 
 const MAX_BULK_IMPORT_ROWS = 5000;
 
+// "560 048" -> "560048"; "560048.0" (Excel number cell) -> "560048".
+export function cleanImportedPincode(value: string): string {
+  return value.replace(/\s+/g, "").replace(/^(\d{6})\.0+$/, "$1");
+}
+
 // Reuses createLead for every row rather than re-implementing
 // auto-assignment, the insert, or the duplicate-phone check - one call per
 // row keeps each row's own write atomic (createLead's single INSERT) while
@@ -1077,6 +1082,18 @@ export async function bulkImportLeads(rows: Record<string, unknown>[], creatorId
       continue;
     }
     const row = parsed.data;
+
+    // Spreadsheet pincodes often come as "560 048" or "560048.0" (a number
+    // cell) - cleaned here. Still not 6 digits -> say which value, so a wrong
+    // column picked for Pincode is obvious at once.
+    if (row.pincode) {
+      const pin = cleanImportedPincode(row.pincode);
+      if (!/^\d{6}$/.test(pin)) {
+        result.errors.push({ row: rowNumber, message: `Pincode "${row.pincode}" isn't a 6-digit pincode - check the Pincode column` });
+        continue;
+      }
+      row.pincode = pin;
+    }
 
     try {
       if (row.phone) {
