@@ -1376,8 +1376,16 @@ export interface ExportLeadRow {
   id: string;
   leadNumber: number;
   fullName: string;
+  contactName: string | null;
   phone: string | null;
+  altPhone: string | null;
   email: string | null;
+  pincode: string | null;
+  website: string | null;
+  // Only when the lead is with a Call Center Executive - fills the import
+  // template's "Call Center Executive (email)" column, so an exported file
+  // can be re-imported unchanged.
+  callCenterExecutiveEmail: string | null;
   companyName: string | null;
   category: string | null;
   status: string;
@@ -1399,8 +1407,13 @@ interface ExportLeadQueryRow {
   id: string;
   lead_number: number;
   full_name: string;
+  contact_name: string | null;
   phone: string | null;
+  alt_phone: string | null;
   email: string | null;
+  pincode: string | null;
+  website: string | null;
+  owner_email: string | null;
   company_name: string | null;
   category: string | null;
   status: string;
@@ -1445,7 +1458,8 @@ export async function listLeadsForExport(
 
   const result = await pool.query<ExportLeadQueryRow>(
     `${SUBTREE_CTE}
-     SELECT l.id, l.lead_number, l.full_name, l.phone, l.email, l.company_name, l.category, l.status,
+     SELECT l.id, l.lead_number, l.full_name, l.contact_name, l.phone, l.alt_phone, l.email, l.pincode, l.website,
+       l.company_name, l.category, l.status, u.email AS owner_email,
        COALESCE(l.source, l.inquiry_source) AS source, l.inquiry_source, l.territory, l.expected_value,
        l.owner_id, u.name AS owner_name, u.role AS owner_role,
        -- A person can sit on several teams (user_sales_teams).
@@ -1462,8 +1476,13 @@ export async function listLeadsForExport(
     id: row.id,
     leadNumber: row.lead_number,
     fullName: row.full_name,
+    contactName: row.contact_name,
     phone: row.phone,
+    altPhone: row.alt_phone,
     email: row.email,
+    pincode: row.pincode,
+    website: row.website,
+    callCenterExecutiveEmail: row.owner_role === "call_center" ? row.owner_email : null,
     companyName: row.company_name,
     category: row.category,
     status: row.status,
