@@ -23,7 +23,9 @@ export const registerSchema = z
     // account with no Level, so at least one of the two must be present
     // (enforced by the refine below).
     role: z.enum([ROLES.ADMIN, ROLES.MANAGER, ROLES.AGENT, ROLES.CALL_CENTER]).optional(),
-    managerId: z.string().uuid().optional(),
+    // "" = reports to no one (what the New person form sends for an Admin,
+    // or when Reports to is left empty) - same as updateUserSchema.
+    managerId: z.string().uuid().or(z.literal("")).optional(),
     // A Call Center Executive can be staffed on more than one team at once
     // (see user_sales_teams) - an array, not a single id.
     salesTeamIds: z.array(z.string().uuid()).optional(),
